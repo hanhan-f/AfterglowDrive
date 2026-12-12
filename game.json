@@ -1,0 +1,4 @@
+{
+  "deviceOrientation": "landscape",
+  "subpackages": [{"name": "music", "root": "music/"}]
+}
