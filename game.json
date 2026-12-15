@@ -1,4 +1,9 @@
 {
   "deviceOrientation": "landscape",
-  "subpackages": [{"name": "music", "root": "music/"}]
+  "subpackages": [
+    {"name": "controls", "root": "controls/"},
+    {"name": "garage", "root": "garage/"},
+    {"name": "trail", "root": "trail/"},
+    {"name": "music", "root": "music/"}
+  ]
 }

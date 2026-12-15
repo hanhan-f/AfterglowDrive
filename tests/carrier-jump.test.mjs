@@ -34,10 +34,13 @@ for(const model of ['sedan','trail']) {
       until(run,()=>!run.jump);
       assert.equal(run.crashed,false);
       assert.equal(run.passes,1);
-      return {peak,range:run.distance-start};
+      assert.equal(run.stunts.rolls,0);
+      assert.equal(run.lastStunt.coins,Math.floor(run.stunts.airtimeMs/500));
+      return {peak,range:run.distance-start,coins:run.lastStunt.coins};
     }
     const slow=fly(23), fast=fly(38);
     assert.ok(fast.peak>slow.peak && fast.range>slow.range);
+    assert.ok(fast.coins>slow.coins);
   });
 }
 for(const model of ['sedan','trail']) {
@@ -60,6 +63,8 @@ for(const model of ['sedan','trail']) {
       assert.equal(run.jump,null);
       assert.equal(run.passes,1);
       assert.equal(run.crashed,false);
+      assert.equal(run.stunts.rolls,1);
+      assert.equal(run.lastStunt.coins,5+Math.floor(run.stunts.airtimeMs/500));
       const skim=approach(27,model);
       skim.x=side*1.85;
       while(!skim.passes && !skim.crashed && skim.distance<80) {
@@ -110,6 +115,8 @@ test('从两侧横切拖车会触发碰撞，从板上向外驶离会落地',()=
     assert.ok(Math.abs(exit.jump.roll)<bank);
     until(exit,()=>!exit.jump,side);
     assert.equal(exit.crashed,false);
+    assert.equal(exit.lastStunt,null);
+    assert.deepEqual(exit.stunts,{airtimeMs:0,rolls:0});
   }
 });
 test('离板触发子弹时间并在空中恢复原速，侧向驶离不触发',()=>{
@@ -159,6 +166,7 @@ test('严重过转仍会翻车，提前松开方向可以正常落地',()=>{
       assert.equal(run.crashed,!correct);
       assert.equal(run.bulletTime,0);
       if(run.crashed) {
+        assert.deepEqual(run.stunts,{airtimeMs:0,rolls:0});
         assert.ok(Math.cos(run.impact.roll)<Math.cos(35*Math.PI/180));
         for(let i=0;i<1800 && !run.wreckSettled;i++)run.stepImpact(dt);
         assert.ok(run.wreckSettled);
@@ -191,6 +199,7 @@ test('空中足够高可飞过轿车，下降撞上货厢会从空中进入翻�
   run.traffic.push(vehicle('truck',0,3));
   run.step(dt,0);
   assert.ok(run.crashed && run.impact.lift>2);
+  assert.deepEqual(run.stunts,{airtimeMs:0,rolls:0});
   assert.equal(run.jump,null);
   run.revive();
   assert.equal(run.impact,null);
@@ -207,4 +216,38 @@ test('在斜板上减速退回路面，重开时清除空中状态',()=>{
   airborne.reset();
   assert.equal(airborne.jump,null);
   assert.equal(airborne.distance,0);
+});
+
+test('子弹时间按飞行物理时长计分，落地只发一次，复活保留，重开清零',()=>{
+  const run=approach(27);
+  run.x=1.2;
+  until(run,()=>run.jump?.flight?.launched);
+  const expected=Math.floor(run.jump.flight.duration*1000);
+  let ticks=0;
+  while(run.jump && ticks++<400) {
+    assert.equal(run.stunts.airtimeMs,0);
+    run.step(dt*(1-.58*run.bulletTime),0);
+  }
+  assert.ok(ticks*dt*1000>expected+200);
+  assert.deepEqual(run.stunts,{airtimeMs:expected,rolls:1});
+  for(let i=0;i<210;i++) run.step(dt,0);
+  assert.equal(run.lastStunt,null);
+  assert.deepEqual(run.stunts,{airtimeMs:expected,rolls:1});
+  run.traffic.push(vehicle('truck',0,2));
+  run.step(dt,0);
+  assert.equal(run.crashed,true);
+  run.revive();
+  assert.deepEqual(run.stunts,{airtimeMs:expected,rolls:1});
+  run.reset();
+  assert.deepEqual(run.stunts,{airtimeMs:0,rolls:0});
+});
+
+test('落地同一步撞上其他车辆不计特技',()=>{
+  const run=approach(27);
+  until(run,()=>run.jump?.phase==='air' && run.jump.up<0 && run.jump.height+run.jump.up*dt<=0);
+  run.traffic.push(vehicle('sedan',0,2));
+  run.step(dt,0);
+  assert.ok(run.crashed);
+  assert.equal(run.lastStunt,null);
+  assert.deepEqual(run.stunts,{airtimeMs:0,rolls:0});
 });

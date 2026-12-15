@@ -20,7 +20,7 @@ export function migrateProfile(read: (key: string) => string | null): Profile {
   if (selected === 'trail') owned.push('trail.vehicle');
   return {id: 'local', schemaVersion: 3, revision: 0, balance: 0, selected, owned,
     loadouts: {sedan: factoryLoadout(), trail: factoryLoadout()},
-    best: {endless: distance('afterglow.distance'), timed: distance('afterglow.timed.distance')}};
+    best: {endless: distance('afterglow.distance'), timed: distance('afterglow.timed.distance'),relay:0}};
 }
 
 export function ownsCar(profile: Profile, vehicle: PlayableKind) {
@@ -36,6 +36,7 @@ function load(): Save {
     || data.profile.balance < 0 || !ownsCar(data.profile, data.profile.selected)) {
     throw new Error('无法读取本机玩家档案');
   }
+  data.profile.best.relay ??= 0;
   return data;
 }
 
@@ -102,7 +103,8 @@ export async function settleRun(score: RunScore) {
   if (!Number.isSafeInteger(balance)) throw new Error('钱包余额超出范围');
   const receipt: Receipt = {...score, ...reward, balance};
   profile.balance = balance;
-  profile.best[score.mode] = Math.max(profile.best[score.mode], Math.floor(score.distance));
+  const record=score.mode==='relay' ? score.gates ?? 0 : Math.floor(score.distance);
+  profile.best[score.mode] = Math.max(profile.best[score.mode], record);
   // 下一局先归档上一张收据，再提交新的钱包快照；中途失败时旧快照仍可重试。
   if (data.receipt) wx.setStorageSync('afterglow.receipt.' + data.receipt.runId, data.receipt);
   data.receipt = receipt;

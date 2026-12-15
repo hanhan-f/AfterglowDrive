@@ -53,7 +53,7 @@ export function createGarageStage(renderer: T.WebGLRenderer, beamMap: T.Texture)
     map.generateMipmaps = false;
     const image = wx.createImage();
     image.onload = () => {map.image = image; map.needsUpdate = true; ready?.(map);};
-    image.src = 'runtime/assets/' + file;
+    image.src = 'garage/' + file;
     return map;
   }
   const background = loadTexture('inspection-bay.jpg', map=>{scene.background=map;});

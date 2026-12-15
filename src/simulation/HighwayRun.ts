@@ -1,6 +1,8 @@
 import { carrierDeck, deckHeight, deckSlope, playerBodies, trafficBodies, type PlayableKind, type TrafficCar, type VehicleKind, type Impact } from './vehicles.ts';
 import { wreckAxes, wreckContact, wreckObstacles } from './collision.ts';
 import {factoryLoadout, handling} from '../economy/catalog.ts';
+import {RelayChallenge} from './RelayChallenge.ts';
+import {stuntCoins, type StuntStats} from '../economy/rewards.ts';
 
 interface RampJump {
   phase:'ramp' | 'air';
@@ -38,9 +40,12 @@ export class HighwayRun {
   x = 0;
   vx = 0;
   passes = 0;
+  relay:RelayChallenge|null=null;
   crashed = false;
   impact: Impact | null = null;
   jump: RampJump | null = null;
+  stunts: StuntStats = {airtimeMs:0, rolls:0};
+  lastStunt: (StuntStats & {coins:number; remaining:number}) | null = null;
   landingRoll = 0;
   get bulletTime() {
     const flight=this.jump?.flight;
@@ -58,10 +63,11 @@ export class HighwayRun {
     this.random = random;
     this.reset();
   }
-  reset() {
+  reset(relay=false) {
     this.distance = 0;
     this.restoreCar(22);
     this.passes = 0;
+    this.stunts = {airtimeMs:0, rolls:0};
     this.nextId = 0;
     this.traffic = [];
     this.vehicleBag = [];
@@ -71,6 +77,7 @@ export class HighwayRun {
     this.addRow(-98);
     this.addRow(-150);
     this.addRow(32);
+    this.relay=relay ? new RelayChallenge(this) : null;
   }
   private restoreCar(speed: number) {
     this.speed = speed;
@@ -80,10 +87,15 @@ export class HighwayRun {
     this.crashed = false;
     this.impact = null;
     this.jump = null;
+    this.lastStunt = null;
     this.landingRoll = 0;
   }
   revive() {
     if (!this.crashed) return;
+    if (this.relay) {
+      this.relay.streak=0;
+      this.relay.feedbackLeft=0;
+    }
     this.restoreCar(this.cruiseSpeed);
     // 原里程对应 z=0，负 z 为前方。仅腾出中央车道的起步空间，不把移走的车计入超车。
     this.traffic = this.traffic.filter(car => car.lane !== 1 || car.z < -32 || car.z > 18);
@@ -211,6 +223,15 @@ export class HighwayRun {
       this.jump=null;
     }
   }
+  private recordLanding(jump:RampJump) {
+    const flight=jump.flight!;
+    // 滞空按物理时间计算，扣除落地帧多推进的时间。安全落地的姿态已在回正容差内。
+    const airtimeMs=Math.floor(Math.min(flight.elapsed,flight.duration)*1000);
+    const rolls=Math.round(Math.abs(jump.roll)/(2*Math.PI));
+    const previous=this.stunts;
+    this.stunts={airtimeMs:previous.airtimeMs+airtimeMs,rolls:previous.rolls+rolls};
+    this.lastStunt={airtimeMs,rolls,coins:stuntCoins(this.stunts)-stuntCoins(previous),remaining:1.6};
+  }
   private hitsCarrierSide(car:TrafficCar, previousX:number, dt:number) {
     const body=playerBodies[this.playerModel];
     const travel=(this.speed-car.speed)*dt;
@@ -255,6 +276,8 @@ export class HighwayRun {
     this.x = Math.max(-4.45, Math.min(4.45, this.x + this.vx * dt));
     this.moveTraffic(dt, this.speed);
     this.landingRoll*=Math.exp(-14*dt);
+    if (this.lastStunt && (this.lastStunt.remaining-=dt)<=0) this.lastStunt=null;
+    const beforeJump=this.jump;
     this.stepJump(dt,previousX,steer);
     if (this.crashed) return;
     for (const car of this.traffic) {
@@ -287,6 +310,8 @@ export class HighwayRun {
         this.passes++;
       }
     }
+    // 过完本步所有车流碰撞检查再计分，避免落地同时撞车也能得到奖励。
+    if (beforeJump?.flight?.launched && !this.jump) this.recordLanding(beforeJump);
     this.traffic = this.traffic.filter(car => car.z < 70 && car.z > -200);
     const farthest = Math.min(0,...this.traffic.map(car => car.z));
     if (farthest > -145) {

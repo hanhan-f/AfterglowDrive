@@ -1,6 +1,7 @@
 import {DrivingInput, type MotionMode} from '../input/DrivingInput';
 import {CoastalWeather, type WeatherKind, type WeatherMode} from '../simulation/CoastalWeather';
 import {HighwayRun} from '../simulation/HighwayRun';
+import {relayStartSeconds} from '../simulation/RelayChallenge';
 import type {GarageKind, PlayableKind} from '../simulation/vehicles';
 import {rewardVersion, type DriveMode, type Receipt, type RunScore} from '../economy/rewards';
 import {handling, paintByLevel, paints, type Paint} from '../economy/catalog';
@@ -11,6 +12,7 @@ import {isPlayable, vehicleCatalog} from '../assets/vehicles/catalog';
 import {GarageLift, type ModelAvailability} from './GarageLift';
 import {GarageRotation} from './GarageRotation';
 import {DrivingAudio} from './DrivingAudio';
+import {loadAssetPack} from '../platform/subpackages';
 
 export type Phase = 'menu' | 'garage' | 'running' | 'countdown' | 'paused' | 'impact' | 'revive' | 'over';
 export interface GameState {
@@ -40,6 +42,8 @@ export interface GameState {
   previewPaint: Paint | null;
 }
 export interface Telemetry {
+  relay: HighwayRun['relay'];
+  stunts: HighwayRun['stunts'];
   secondsLeft: number;
   distance: number;
   speed: number;
@@ -63,6 +67,8 @@ export class DrivingGame {
   private lift: GarageLift;
   private rotation = new GarageRotation();
   private garageLights = false;
+  private garageLoading = false;
+  private garageReady = false;
   private workshop = false;
   private foreground = true;
   private resumeTilt = false;
@@ -103,6 +109,10 @@ export class DrivingGame {
     this.storageError = storageError;
     this.onState = onState;
     this.onTelemetry = onTelemetry;
+    this.input.subscribe(pressed=>{
+      if (!pressed) return;
+      this.audio.control(pressed);
+    });
     this.model = this.run.playerModel = player.kind;
     this.lift = new GarageLift(this.model);
     this.view = createHighwayScene(canvas, overlay, player);
@@ -153,8 +163,9 @@ export class DrivingGame {
   }
 
   private refreshHud() {
-    const {distance, passes, speed, impact} = this.run;
-    this.onTelemetry({distance: Math.floor(distance), passes, clock: this.weather.clock, secondsLeft: Math.ceil(this.ticksLeft * tick),
+    const {distance, passes, speed, impact, stunts} = this.run;
+    this.onTelemetry({distance: Math.floor(distance), passes, relay: this.run.relay, stunts,
+      clock: this.weather.clock, secondsLeft: Math.ceil(this.ticksLeft * tick),
       weather: this.weather.kind, speed: Math.round(3.6 * (impact ? Math.hypot(impact.forward, impact.vx) : speed))});
   }
 
@@ -205,7 +216,7 @@ export class DrivingGame {
   };
 
   async start(restart = false) {
-    if (!['menu', 'garage', 'over', 'paused'].includes(this.phase) || this.saving || this.shopping) return;
+    if (!['menu', 'garage', 'over', 'paused'].includes(this.phase) || this.saving || this.shopping || this.garageLoading) return;
     if (this.input.mode === 'waiting') this.input.cancelMotion();
     if (this.phase === 'paused' && !restart) {
       this.beginCountdown();
@@ -227,8 +238,8 @@ export class DrivingGame {
     this.run.playerModel = vehicle;
     this.run.tuning = handling(vehicle, this.profile.loadouts[vehicle]);
     this.drivingPaint = this.profile.loadouts[vehicle].paint;
-    this.run.reset();
-    this.ticksLeft = challengeSeconds / tick;
+    this.run.reset(this.driveMode === 'relay');
+    this.ticksLeft = (this.run.relay ? relayStartSeconds : challengeSeconds) / tick;
     this.revivesLeft = 1;
     this.fadeRemaining = 0;
     this.accumulator = 0;
@@ -271,7 +282,9 @@ export class DrivingGame {
 
   calibrate() {
     if (!['menu', 'over', 'paused'].includes(this.phase)) return;
-    const launchAfterCalibration = this.phase !== 'menu';
+    // 在暂停菜单中切换转向方式时，保留设置页，等玩家主动继续。
+    const launchAfterCalibration = this.phase === 'over';
+    clearTimeout(this.noticeTimer);
     this.notice = '保持自然握姿，正在校准体感…';
     void this.input.calibrate(message => {
       if (launchAfterCalibration) this.start();
@@ -282,8 +295,27 @@ export class DrivingGame {
     this.publish();
   }
 
-  openGarage() {
-    if ((this.phase !== 'menu' && this.phase !== 'over') || this.saving) return;
+  async openGarage() {
+    if ((this.phase !== 'menu' && this.phase !== 'over') || this.saving || this.garageLoading) return;
+    if (!this.garageReady) {
+      const phase = this.phase;
+      this.garageLoading = true;
+      wx.showLoading({title:'正在加载车库',mask:true});
+      try {
+        await loadAssetPack('garage');
+        this.garageReady = true;
+      } catch (error) {
+        console.warn('车库分包加载失败',error);
+      } finally {
+        this.garageLoading = false;
+        wx.hideLoading();
+      }
+      if (this.disposed || !this.foreground || this.phase !== phase) return;
+      if (!this.garageReady) {
+        wx.showToast({title:'车库加载失败，请重试',icon:'none'});
+        return;
+      }
+    }
     if (this.input.mode === 'waiting') this.input.cancelMotion();
     this.model = this.profile.selected;
     this.previewPaint = undefined;
@@ -317,6 +349,7 @@ export class DrivingGame {
   async inspectModel(kind: GarageKind) {
     if (this.phase !== 'garage' || this.workshop) return;
     this.previewPaint = undefined;
+    this.notice = '';
     this.model = kind;
     this.publish();
     if (isPlayable(kind)) await this.loadModel(kind);
@@ -336,7 +369,7 @@ export class DrivingGame {
       if (!this.disposed) {
         console.error(error);
         this.failedModels.add(kind);
-        this.notice = '车辆模型加载失败，请重试';
+        if (this.phase !== 'garage' && this.profile.selected === kind) this.notice = '车辆模型加载失败，请重试';
       }
     } finally {
       this.loadingModels.delete(kind);
@@ -369,6 +402,7 @@ export class DrivingGame {
     try {
       this.acceptProfile(await changeEquipment(vehicle, action));
       if (this.phase === 'garage') {
+        this.audio.purchase(true);
         const car = vehicleCatalog[vehicle].name;
         if (action.type === 'upgrade') this.notice = '';
         else if (action.type === 'paint') this.notice = car + ' · 已应用' + (action.color ? paints[action.color].name : '原厂车漆');
@@ -376,6 +410,7 @@ export class DrivingGame {
       }
       return true;
     } catch (error) {
+      this.audio.purchase(false);
       await this.refreshProfile();
       this.notice = error instanceof Error ? error.message : String(error);
       return false;
@@ -433,7 +468,8 @@ export class DrivingGame {
     if (this.trialReturn) { this.endTrial(); return; }
     if (!this.session || this.finalScore) return;
     // 先冻结最后一个模拟步并退出驾驶阶段，再等待落盘。重试和复活都沿用开局 ID。
-    this.finalScore = {...this.session, distance: this.run.distance, passes: this.run.passes, finishedAt: Date.now()};
+    this.finalScore = {...this.session, distance: this.run.distance, passes: this.run.passes,
+      gates: this.run.relay?.passed ?? 0, stunts: this.run.stunts, finishedAt: Date.now()};
     this.change('over');
     void this.saveResult();
   }
@@ -487,17 +523,36 @@ export class DrivingGame {
           this.publish();
         }
         const steer = this.input.steering, pedal = this.input.pedal;
+        const beforeSeconds=Math.ceil(this.ticksLeft*tick);
         // 倒计时与行驶共用固定步长；暂停不扣时，最后一步之后不再累计里程。
         while (this.accumulator >= tick && !this.run.crashed && this.ticksLeft > 0) {
-          // 子弹时间缩短车辆和车流每步推进的时间，限时挑战与试驾仍按前台时钟扣时。
+          // 子弹时间只影响车速，计时仍按前台时间。最后一步过门也能续时。
+          const {distance, x, relay, stunts, jump} = this.run;
+          const wasFlying=jump?.flight?.launched, bank=Math.abs(jump?.roll ?? 0);
           this.run.step(tick*(1-.58*this.run.bulletTime), steer, pedal);
-          if (this.trialReturn || this.driveMode === 'timed') this.ticksLeft--;
+          const current=this.run.jump;
+          if (!wasFlying && current?.flight?.launched) this.audio.launch(this.run.speed);
+          if (current?.flight?.spin && bank<Math.PI/2 && Math.abs(current.roll)>=Math.PI/2) this.audio.roll();
+          if (this.run.stunts !== stunts) this.audio.land(this.run.stunts.rolls > stunts.rolls,!this.trialReturn);
+          if (this.trialReturn || this.driveMode !== 'endless') this.ticksLeft--;
+          if (relay) {
+            const crossed=this.run.distance>=relay.nextDistance;
+            const bonus = relay.advance(this.run, distance, x, tick);
+            if (crossed && !this.run.crashed) {
+              this.ticksLeft += Math.round(bonus / tick);
+              this.audio.gate(bonus);
+            }
+          }
           this.accumulator -= tick;
         }
         if (this.ticksLeft === 0) this.finishRun();
         else if (this.run.crashed && this.trialReturn) this.endTrial();
         else if (this.run.crashed) this.change('impact');
-        else this.audio.update(this.run, pedal, this.weather.rain);
+        else {
+          const seconds=Math.ceil(this.ticksLeft*tick);
+          if(seconds<=3 && seconds<beforeSeconds) this.audio.count(true);
+          this.audio.update(this.run, pedal, this.weather.rain);
+        }
       } else {
         const previousHits = this.run.impact?.hitCount;
         while (this.accumulator >= tick) {
@@ -520,6 +575,7 @@ export class DrivingGame {
         this.change('running');
       } else if (seconds !== this.startSignal) {
         this.startSignal = seconds;
+        this.audio.count();
         this.publish();
       }
     } else if (this.phase === 'menu') {
@@ -529,6 +585,7 @@ export class DrivingGame {
       const previousStatus = this.previewStatus;
       const wasMoving = this.lift.moving;
       this.lift.step(dt, this.model, this.modelAvailability, false);
+      if (!wasMoving && this.lift.moving) this.audio.garageLift();
       // 异步加载期间仍可拖车；在升降真正开始时交还转轴，避免上升后续播旧惯性。
       if (!wasMoving && this.lift.moving) this.rotation.cancel(now);
       if (previousModel !== this.lift.displayed || previousStatus !== this.previewStatus) this.publish();

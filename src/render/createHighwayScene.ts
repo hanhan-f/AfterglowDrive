@@ -6,11 +6,30 @@ import {createImpactEffects} from './impactEffects';
 import {createVehicles} from './vehicles';
 import {createShapes} from './shapes';
 import {createGarageStage} from './garageStage';
+import {createRelayGate} from './relayGate';
 import type {HighwayRun} from '../simulation/HighwayRun';
 import type {CoastalWeather} from '../simulation/CoastalWeather';
 import {playerBodies, trafficBodies, type GarageKind, type PlayableKind} from '../simulation/vehicles';
 import {isPlayable} from '../assets/vehicles/catalog';
 import type {PlayerAsset} from './playerAsset';
+
+// 低机位下用一张软边投影把轮胎贴住路面，首页不必开启实时阴影。
+function createMenuShadow() {
+  const pixels=new Uint8Array(64*64*4);
+  for(let y=0;y<64;y++) for(let x=0;x<64;x++) {
+    const r=(((x-31.5)/32)**4+((y-31.5)/32)**4)**.25;
+    pixels[(y*64+x)*4+3]=Math.round(194*(1-T.MathUtils.smoothstep(r,.56,1)));
+  }
+  const map=new T.DataTexture(pixels,64,64);
+  map.magFilter=map.minFilter=T.LinearFilter;
+  map.needsUpdate=true;
+  const shadow=new T.Mesh(new T.PlaneGeometry(1,1),new T.MeshBasicMaterial({
+    map,transparent:true,depthWrite:false,
+  }));
+  shadow.rotation.x=-Math.PI/2;
+  shadow.position.set(-.08,.022,.1);
+  return shadow;
+}
 
 export function createHighwayScene(canvas: HTMLCanvasElement, overlay: import("../platform/Overlay").Overlay, player: PlayerAsset) {
   // 微信的上屏 Canvas 没有 DOM 事件接口，Three 通过这两个方法订阅上下文事件。
@@ -25,6 +44,7 @@ export function createHighwayScene(canvas: HTMLCanvasElement, overlay: import(".
   renderer.setClearColor(0x000000, 0);
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera(56, 1, .1, 370);
+  const previewPoint=new T.Vector3();
   const ambient=new T.HemisphereLight(0xfff2d5, 0x9a8188, 2.2);
   scene.add(ambient);
   const sun = new T.DirectionalLight(0xffdeb0, 2.15);
@@ -35,9 +55,12 @@ export function createHighwayScene(canvas: HTMLCanvasElement, overlay: import(".
   const shapes = createShapes();
   const coast = createCoast(scene, shapes, rand);
   const vehicles = createVehicles(scene, shapes, player);
+  const menuShadow=createMenuShadow();
+  scene.add(menuShadow);
   const {hero} = vehicles;
   let stage: ReturnType<typeof createGarageStage> | undefined;
   const updateBurst = createImpactEffects(scene, coast.rocks, shapes.box, rand);
+  const updateGate = createRelayGate(scene);
   const atmosphere = createAtmosphere({scene, camera, ambient, sun, roadMaterial: coast.roadMaterial, vehicles, rand});
   let width=0,height=0;
   let eventSize:WechatMinigame.OnWindowResizeListenerResult|undefined;
@@ -112,12 +135,16 @@ export function createHighwayScene(canvas: HTMLCanvasElement, overlay: import(".
       hero.rotation.set(run.jump?.pitch ?? 0,-run.vx*.021,run.jump?.roll ?? run.landingRoll);
     }
     updateBurst(hit);
+    updateGate(hit || showResult || menu ? null : run.relay,run.distance);
     vehicles.updateTraffic(run.traffic);
     const portrait=camera.aspect<.85;
     // 横屏菜单用更低、更近的后侧机位，把车辆留在模式卡和出发按钮之间。
     const menuHero=menu && camera.aspect>=1;
-    const targetX=hit?hit.x*.72:menuHero?-2.5:run.x*.32;
-    camera.position.x=T.MathUtils.damp(camera.position.x,targetX,5,dt);
+    menuShadow.visible=menuHero;
+    if(menuHero) menuShadow.scale.set(size[0]*3.1,size[2]*2.8,1);
+    const menuDistance=6.1+Math.max(0,1.85-camera.aspect)*3.5;
+    const targetX=hit?hit.x*.72:run.x*.32;
+    camera.position.x=menuHero?-3.35:T.MathUtils.damp(camera.position.x,targetX,5,dt);
     const followZ=hit?hit.z*.72:0;
     const jumpFollow=(run.jump?.height ?? 0)*.60;
     const targetFov=56-5*run.bulletTime;
@@ -126,9 +153,9 @@ export function createHighwayScene(canvas: HTMLCanvasElement, overlay: import(".
       if(Math.abs(camera.fov-targetFov)<.01)camera.fov=targetFov;
       camera.updateProjectionMatrix();
     }
-    camera.position.y=(menuHero?2.65:portrait?6.6:4.7)+(hit?.lift||0)*.25+jumpFollow;
-    camera.position.z=(menuHero?7.5:portrait?12.7:9.6)+followZ;
-    camera.lookAt(hit?hit.x*.76:menuHero?-1.25:run.x*.25,(portrait?.60:1.05)+jumpFollow,-11+followZ);
+    camera.position.y=(menuHero?2.05:portrait?6.6:4.7)+(hit?.lift||0)*.25+jumpFollow;
+    camera.position.z=(menuHero?menuDistance:portrait?12.7:9.6)+followZ;
+    camera.lookAt(hit?hit.x*.76:menuHero?-.8:run.x*.25,(menuHero?-.68:portrait?.60:1.05)+jumpFollow,-11+followZ);
     if (showResult) {
       // 结算窗比驾驶视野窄，按停稳后车身的世界坐标取景；残车可能已滑离 z=0 很远。
       const {x, y, z} = hero.position;
@@ -139,8 +166,16 @@ export function createHighwayScene(canvas: HTMLCanvasElement, overlay: import(".
     atmosphere(weather,run);
     // 天气先刷新行车灯的基础亮度，再只点亮当前玩家车的制动灯，避免车流跟着亮灯。
     if (visiblePlayer && run.braking) visiblePlayer.lenses.rearLens.emissiveIntensity += 8;
+    const preview=overlay.paused;
+    if (preview) {
+      // 暂停页与设置页共用取景框，避开左侧选项和右下角按钮，保留驾驶镜头的跟随位置。
+      camera.updateMatrixWorld();
+      const p=previewPoint.copy(hero.position).project(camera);
+      camera.setViewOffset(width,height,(p.x*.5-.23)*width,(-p.y*.5-.08)*height,width,height);
+    }
     renderer.render(scene,camera);
-    overlay.draw(renderer);
+    if (preview) camera.clearViewOffset();
+    overlay.draw(renderer,run);
   }
 
   function dispose() {

@@ -19,7 +19,7 @@ export const vehicleCatalog = {
   },
   trail: {
     name: '薄荷越野',
-    url: 'runtime/assets/mint-trail.bin',
+    url: 'trail/mint-trail.bin',
     paint: 'MT_BodyPaint',
     wheels: {
       radius: .45,

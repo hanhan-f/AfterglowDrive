@@ -93,6 +93,18 @@
       },
       {
         "type": "folder",
+        "value": "controls"
+      },
+      {
+        "type": "folder",
+        "value": "garage"
+      },
+      {
+        "type": "folder",
+        "value": "trail"
+      },
+      {
+        "type": "folder",
         "value": "music"
       }
     ]

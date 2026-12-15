@@ -2,6 +2,7 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {playerModel, vehicleCatalog} from '../assets/vehicles/catalog.ts';
 import {playerBodies, type PlayableKind} from '../simulation/vehicles.ts';
+import {loadAssetPack} from '../platform/subpackages.ts';
 
 export function disposePlayerModel(model: T.Group) {
   const geometries = new Set<T.BufferGeometry>();
@@ -16,6 +17,7 @@ export function disposePlayerModel(model: T.Group) {
 }
 
 export async function loadPlayerAsset(kind: PlayableKind = playerModel) {
+  if (kind === 'trail') await loadAssetPack('trail');
   const spec = vehicleCatalog[kind];
   const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
     wx.getFileSystemManager().readFile({filePath: spec.url, success: file => resolve(file.data as ArrayBuffer), fail: reject});

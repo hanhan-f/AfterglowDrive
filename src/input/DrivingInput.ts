@@ -11,7 +11,7 @@ export type MotionMode = 'manual' | 'waiting' | 'tilt';
 export class DrivingInput {
   private keys = new Set<string>();
   private pointers = new Map<number, Control>();
-  private listeners = new Set<() => void>();
+  private listeners = new Set<(pressed?:Control) => void>();
   private neutral: number | null = null;
   private angle = 0;
   private calibration = 0;
@@ -28,29 +28,32 @@ export class DrivingInput {
     this.recenter();
   };
 
-  subscribe = (listener: () => void) => {
+  subscribe = (listener: (pressed?:Control) => void) => {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   };
 
-  private notifyControls() {
-    for (const listener of this.listeners) listener();
+  private notifyControls(pressed?:Control) {
+    for (const listener of this.listeners) listener(pressed);
   }
 
   key(code: string, pressed: boolean) {
-    if (!Object.values(bindings).some(codes => codes.some(key => key === code))) return false;
+    const control=(Object.keys(bindings) as Control[]).find(c=>bindings[c].some(key=>key===code));
+    if (!control) return false;
     if (this.keys.has(code) === pressed) return true;
+    const down=pressed && !this.held(control);
     if (pressed) this.keys.add(code);
     else this.keys.delete(code);
-    this.notifyControls();
+    this.notifyControls(down?control:undefined);
     return true;
   }
 
   pointer(id: number, control?: Control) {
     if (this.pointers.get(id) === control) return;
+    const down=control && !this.held(control);
     if (control) this.pointers.set(id, control);
     else this.pointers.delete(id);
-    this.notifyControls();
+    this.notifyControls(down?control:undefined);
   }
 
   held(control: Control) {
@@ -113,6 +116,10 @@ export class DrivingInput {
 
   calibrate(ready: (message:string) => void) {
     this.cancelMotion();
+    if (typeof wx.onAccelerometerChange!=='function' || typeof wx.startAccelerometer!=='function') {
+      ready('此设备不支持体感，请使用方向键或触控');
+      return;
+    }
     const request = this.calibration;
     this.mode = 'waiting';
     const fail = () => {
