@@ -44,7 +44,9 @@ export function createSky(scene: T.Scene) {
   return (top:T.Color, bottom:T.Color, phase:number, dark:number, w:CoastalWeather, aspect:number) => {
     uniforms.zenith.value.copy(top);
     uniforms.horizon.value.copy(bottom);
-    uniforms.sun.value.set(.48-.34*Math.cos(phase), .34-.29*Math.sin(phase));
+    // 早晨的太阳从海面升起，避免被左侧山壁遮住。
+    const morning=1-T.MathUtils.smoothstep(phase,.45,1.5);
+    uniforms.sun.value.set(.48-.34*Math.cos(phase)+.58*morning, .34-.29*Math.sin(phase));
     uniforms.moon.value.set(.48+.34*Math.cos(phase), .34+.29*Math.sin(phase));
     uniforms.daylight.value = T.MathUtils.smoothstep(Math.sin(phase),-.18,.02);
     uniforms.darkness.value = dark;

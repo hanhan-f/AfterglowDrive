@@ -1,3 +1,5 @@
+import {RoadRoute,smooth} from './RoadRoute.ts';
+
 export const weatherPresets = {
   clear:  {label:'晴',   cloud:.10, rain:0, mist:0},
   cloudy: {label:'多云', cloud:.76, rain:0, mist:.13},
@@ -8,52 +10,53 @@ export type WeatherKind = keyof typeof weatherPresets;
 export type WeatherMode = WeatherKind | 'auto';
 
 export class CoastalWeather {
-  readonly random: () => number;
-  minutes: number;
-  elapsed: number;
-  mode: WeatherMode;
-  untilChange: number;
-  kind: WeatherKind = 'clear';
-  cloud = 0;
-  rain = 0;
-  mist = 0;
-  from = {cloud: 0, rain: 0, mist: 0};
-  transition = 0;
-  constructor(random=Math.random) {
-    this.random=random;
-    this.minutes=17*60+30;
-    this.elapsed=0;
-    this.mode='auto';
-    this.untilChange=12;
-    this.setTarget('clear',true);
+  minutes=17*60+30;
+  elapsed=0;
+  mode:WeatherMode='auto';
+  kind:WeatherKind='clear';
+  cloud=.1;
+  rain=0;
+  mist=0;
+  tunnel=0;
+  private manualMinutes:number|null=null;
+  private route=new RoadRoute(0,true);
+  road=this.route.at(0);
+  get autoTime() {return this.manualMinutes===null;}
+
+  reset(route=new RoadRoute(0,true)) {
+    this.route=route;
+    this.step(0,0);
   }
-  setTarget(kind: WeatherKind,instant=false) {
-    this.kind=kind;
-    const next=weatherPresets[kind];
-    this.from=instant?next:{cloud:this.cloud,rain:this.rain,mist:this.mist};
-    this.transition=instant?6:0;
-    if(instant)Object.assign(this,{cloud:next.cloud,rain:next.rain,mist:next.mist});
-  }
-  choose(mode: WeatherMode) {
+  choose(mode:WeatherMode) {
     this.mode=mode;
-    if(mode!=='auto')this.setTarget(mode,true);
-    this.untilChange=12;
+    this.apply();
   }
-  step(dt: number) {
+  setTime(minutes:number|null) {
+    this.manualMinutes=minutes;
+    this.apply();
+  }
+  step(dt:number,distance:number) {
     this.elapsed+=dt;
-    this.minutes=(this.minutes+dt*8)%1440;
-    if(this.mode==='auto'){
-      this.untilChange-=dt;
-      if(this.untilChange<=0){
-        const options=(Object.keys(weatherPresets) as WeatherKind[]).filter(k=>k!==this.kind);
-        this.setTarget(options[Math.floor(this.random()*options.length)]);
-        this.untilChange=22+this.random()*14;
-      }
-    }
-    this.transition=Math.min(6,this.transition+dt);
-    const t=this.transition/6, blend=t*t*(3-2*t);
-    const next=weatherPresets[this.kind];
-    for(const key of ['cloud','rain','mist'] as const)this[key]=this.from[key]+(next[key]-this.from[key])*blend;
+    this.road=this.route.at(distance);
+    this.apply();
+  }
+  private apply() {
+    const {section,inside,remaining,previous,next}=this.road;
+    const fraction=inside/(section.end-section.start);
+    const hour=section.hour+(section.endHour-section.hour)*fraction;
+    this.minutes=this.manualMinutes ?? (hour*60)%1440;
+    this.tunnel=section.id==='tunnel' ? smooth((inside+28)/36)*smooth((remaining+8)/36)
+      : next.id==='tunnel' ? smooth((28-remaining)/36)
+      : previous.id==='tunnel' ? smooth((8-inside)/36) : 0;
+    // 把洞外的天气切换藏在隧道内，出口处已经是下一段的完整天气。
+    const tunnel=section.id==='tunnel';
+    const neighbor=inside<80?previous:next;
+    this.kind=this.mode==='auto'?(tunnel && fraction>=.5?next.weather:section.weather):this.mode;
+    const base=weatherPresets[this.mode==='auto'?section.weather:this.mode];
+    const other=weatherPresets[tunnel?next.weather:neighbor.weather];
+    const blend=this.mode!=='auto'?0:tunnel?smooth((fraction-.2)/.6):
+      neighbor.id==='tunnel'?0:smooth((80-Math.min(inside,remaining))/160);
+    for(const key of ['cloud','rain','mist'] as const)this[key]=base[key]+(other[key]-base[key])*blend;
   }
   get clock(){
     const n=Math.floor(this.minutes);

@@ -18,7 +18,7 @@ test('滞空余量和横滚圈数累计，三种模式均可结算，旧版账�
   for(const mode of ['endless','timed','relay']) assert.equal(rewards({...score,mode}).stuntBonus,13);
   assert.equal(rewards({...score,version:1}).total,9);
   assert.equal((await settleRun(score)).result.stuntBonus,13);
-  assert.equal((await settleRun(score)).profile.balance,22);
+  assert.equal((await settleRun(score)).profile.balance,19);
 });
 
 test('分包合并并发请求，失败后可重试，成功后复用', async () => {

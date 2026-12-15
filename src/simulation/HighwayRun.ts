@@ -2,6 +2,9 @@ import { carrierDeck, deckHeight, deckSlope, playerBodies, trafficBodies, type P
 import { wreckAxes, wreckContact, wreckObstacles } from './collision.ts';
 import {factoryLoadout, handling} from '../economy/catalog.ts';
 import {RelayChallenge} from './RelayChallenge.ts';
+import {DriveProgress} from './DriveProgress.ts';
+import {FirstDrive} from './FirstDrive.ts';
+import {RoadEvents,goldenSeconds} from './RoadEvents.ts';
 import {stuntCoins, type StuntStats} from '../economy/rewards.ts';
 
 interface RampJump {
@@ -15,6 +18,9 @@ interface RampJump {
 }
 
 const jumpGravity=16;
+const closePassGap=.30;
+// 即使满级引擎全速飞跃，落地前也不会追上下一辆拖车。
+const rampSpacing=120;
 // 横向进入边界时，返回玩家车头自拖车尾端向前的深度，单位为米。
 function sideEntryDepth(startX:number,endX:number,edge:number,depth:number,advance:number) {
   const side=Math.sign(startX), start=startX*side, end=endX*side;
@@ -40,6 +46,13 @@ export class HighwayRun {
   x = 0;
   vx = 0;
   passes = 0;
+  progress=new DriveProgress();
+  guide:FirstDrive|null=null;
+  roadEvents:RoadEvents|null=null;
+  get rampAhead() {
+    const ramp=this.traffic.find(c=>c.twinRamp==='first' && c.z<-20 && c.z>=-145);
+    return ramp ? Math.ceil(-ramp.z) : null;
+  }
   relay:RelayChallenge|null=null;
   crashed = false;
   impact: Impact | null = null;
@@ -63,21 +76,53 @@ export class HighwayRun {
     this.random = random;
     this.reset();
   }
-  reset(relay=false) {
+  reset(relay=false,firstDrive=false,seed=0) {
     this.distance = 0;
     this.restoreCar(22);
     this.passes = 0;
+    this.progress=new DriveProgress();
+    this.guide=firstDrive && !relay ? new FirstDrive() : null;
+    this.roadEvents=relay?null:new RoadEvents(seed,firstDrive);
     this.stunts = {airtimeMs:0, rolls:0};
     this.nextId = 0;
     this.traffic = [];
     this.vehicleBag = [];
     this.cruiseSpeed = 10 + this.random() * 3;
     this.leaders = [null, null, null];
+    if(this.guide) {
+      this.relay=null;
+      this.traffic=this.guide.traffic();
+      this.nextId=this.traffic.length;
+      return;
+    }
     this.addRow(-48, true);
     this.addRow(-98);
     this.addRow(-150);
     this.addRow(32);
     this.relay=relay ? new RelayChallenge(this) : null;
+  }
+  private extendRoad() {
+    let lead=this.traffic[0];
+    for(const car of this.traffic)if(car.z<lead.z)lead=car;
+    const farthest=Math.min(0,lead?.z ?? 0);
+    if(farthest<=-145)return;
+    if(lead?.twinRamp) {
+      // 第二跳的落地区也留空，等下一排进入可见范围再生成。
+      if(farthest>-30)this.addRow(farthest-165,true);
+      return;
+    }
+    const available=!this.guide && !this.jump && !this.progress.goldenLeft && !this.traffic.some(car=>car.twinRamp);
+    const event=available?this.roadEvents?.take(this.distance):null;
+    if(event==='goldenTraffic')this.progress.goldenLeft=goldenSeconds;
+    if(event==='twinRamp') {
+      // 若上一排已有随机跳板，也给它留足落地空间。
+      let first=-194;
+      for(const car of this.traffic)if(car.kind==='carrier')first=Math.min(first,car.z-rampSpacing);
+      for(const z of [first,first-rampSpacing]) {
+        this.traffic.push({id:this.nextId++,kind:'carrier',...trafficBodies.carrier,lane:1,x:0,z,
+          speed:this.cruiseSpeed,desiredSpeed:this.cruiseSpeed,style:0,passed:false,twinRamp:z===first?'first':'second'});
+      }
+    } else this.addRow(farthest-(46+this.random()*15));
   }
   private restoreCar(speed: number) {
     this.speed = speed;
@@ -92,6 +137,8 @@ export class HighwayRun {
   }
   revive() {
     if (!this.crashed) return;
+    this.progress.closePassLeft=0;
+    for(const car of this.traffic)car.closePass=false;
     if (this.relay) {
       this.relay.streak=0;
       this.relay.feedbackLeft=0;
@@ -262,6 +309,10 @@ export class HighwayRun {
   }
   step(dt: number, steer: number, pedal=0) {
     if (this.crashed) return;
+    if(this.guide?.aligning) {
+      steer=0;
+      pedal=Math.max(0,pedal);
+    }
     const cruise = 22 + 19 * (1 - Math.exp(-this.distance / 1900));
     const target = pedal < 0 ? 0 : pedal > 0 ? this.tuning.topSpeed : cruise;
     const rate = pedal < 0 ? this.tuning.braking : pedal > 0 ? this.tuning.acceleration : 2.5;
@@ -271,6 +322,7 @@ export class HighwayRun {
     this.speed += speedChange;
     if (dt > 0) this.stepSuspension(dt, speedChange / dt);
     this.distance += this.speed * dt;
+    this.progress.advance(dt,this.distance);
     this.vx += (Math.max(-1, Math.min(1, steer)) * Math.min(8.6,this.speed*.65) - this.vx) * (1 - Math.exp(-this.tuning.steering * dt));
     const previousX=this.x;
     this.x = Math.max(-4.45, Math.min(4.45, this.x + this.vx * dt));
@@ -305,18 +357,38 @@ export class HighwayRun {
         car.lastWreckHit=0;car.crashBraking=true;
         return;
       }
-      if (!car.passed && car.z >= contactLength) {
+    }
+    // 先确认本步没有撞到任何车辆。仅地面并排行驶时测量两车外沿间隙。
+    const body=playerBodies[this.playerModel];
+    for(const car of this.traffic) {
+      if(car.passed)continue;
+      const length=body.halfLength+car.halfLength;
+      if(this.jump || beforeJump || car.z<=-length)car.closePass=false;
+      else if(car.z<length && this.speed>car.speed) {
+        const gap=Math.abs(car.x-this.x)-(body.halfWidth+car.halfWidth);
+        if(gap>=0 && gap<=closePassGap+1e-8)car.closePass=true;
+      }
+      if (car.z >= length) {
         car.passed = true;
         this.passes++;
+        if(car.closePass)this.progress.recordClosePass();
       }
     }
     // 过完本步所有车流碰撞检查再计分，避免落地同时撞车也能得到奖励。
     if (beforeJump?.flight?.launched && !this.jump) this.recordLanding(beforeJump);
-    this.traffic = this.traffic.filter(car => car.z < 70 && car.z > -200);
-    const farthest = Math.min(0,...this.traffic.map(car => car.z));
-    if (farthest > -145) {
-      this.addRow(farthest - (46 + this.random() * 15));
+    if(this.guide) {
+      this.traffic=this.traffic.filter(car=>car.z<12);
+      if(!this.guide.advance(dt,pedal,this.x,this.stunts.airtimeMs>0))return;
+      this.guide=null;
+      this.addRow(-125,true);
+      this.addRow(-177);
     }
+    // 长时间刹停后让远去的双跳一起离场，避免车流被远处的拖车一直阻塞。
+    this.traffic = this.traffic.filter(car => {
+      const limit=car.twinRamp ? 320+(car.twinRamp==='second'?rampSpacing:0) : 200;
+      return car.z<70 && car.z> -limit;
+    });
+    this.extendRoad();
     if (!this.traffic.some(car=>car.z>16)) this.addRow(42+this.random()*12);
   }
   resolveWreckContacts(){

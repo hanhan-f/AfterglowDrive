@@ -36,7 +36,7 @@ export class GaragePanel {
   constructor(private c:CanvasRenderingContext2D,private invalidate:()=>void, private action:Action) {
     this.graphics=racingCanvas(c);
   }
-  reset() { this.part=null; }
+  reset(part:Part|null=null) { this.part=part; }
   private load() {
     if(this.loaded)return;
     this.loaded=true;

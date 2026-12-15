@@ -2,7 +2,7 @@ import {createCanvas} from './render/canvas';
 import {DrivingGame} from './game/DrivingGame';
 import {Overlay} from './platform/Overlay';
 import {loadPlayerAsset} from './render/playerAsset';
-import {migrateProfile, readProfile} from './storage/playerProfile';
+import {claimFirstDrive, migrateProfile, readProfile} from './storage/playerProfile';
 
 // 微信将第一个 Canvas 作为上屏画布；必须先于 HUD、灯光贴图等离屏画布创建。
 const screen = createCanvas();
@@ -20,6 +20,7 @@ async function launch() {
     const overlay = new Overlay();
     const game = new DrivingGame(screen, overlay, player, profile, storageError, overlay.setState, overlay.setHud);
     overlay.bind(game);
+    if(!storageError && claimFirstDrive())await game.start(false,true);
     wx.hideLoading();
   } catch (error) {
     console.error('落日公路启动失败', error);

@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type {Shapes} from './shapes';
+import {tileLength,type RoadPosition} from '../simulation/RoadRoute';
 
 export function createCoast(scene: T.Scene, {piece, material, box, cylinder}: Shapes, rand: () => number) {
   const road = 0x414b59, shoulder = 0xbfa381;
@@ -22,7 +23,7 @@ export function createCoast(scene: T.Scene, {piece, material, box, cylinder}: Sh
     geo.computeVertexNormals();
     scene.add(new T.Mesh(geo,new T.MeshLambertMaterial({color,side:T.DoubleSide})));
   }
-  ridge(-180,28,-150,33,0x9c858f);ridge(-138,6,-103,19,0xac8986);
+  ridge(-180,-14,-150,33,0x9c858f);ridge(-138,-22,-103,19,0xac8986);
   ridge(24,205,-142,14,0xb49b98);
   const dummy = new T.Object3D();
   const batches = new Map<string, {geo: T.BufferGeometry; color: number; transforms: T.Matrix4[]}>();
@@ -59,25 +60,39 @@ export function createCoast(scene: T.Scene, {piece, material, box, cylinder}: Sh
       stamp(box,0xc6bbac,x,.40,z,.13,.8,.14);
       stamp(box,0xd4c6ac,x,.67,z,.15,.17,8);
     }
+    for(let k=0;k<3;k++)stamp(box,0x98c2ba,14+rand()*55,-.38,z+rand()*6,1+rand()*5,.03,.10+rand()*.28);
+  }
+  for(let z=-tileLength+4;z<0;z+=8) {
     const h=3+rand()*5;
     const rockWidth=5+rand()*7;
     stamp(rocks,rand()>.45?0xb07557:0xc88e6c,-8.8-rockWidth-rand()*2,h*.22-1,z,rockWidth,h,6+rand()*5);
     if(rand()<.56)palm(-8-rand()*3,z,3.6+rand()*4);
     if(rand()<.38)palm(8+rand()*.8,z+2,3.5+rand()*3.5);
-    for(let k=0;k<3;k++)stamp(box,0x98c2ba,14+rand()*55,-.38,z+rand()*6,1+rand()*5,.03,.10+rand()*.28);
   }
   const coast = new T.Group();
+  const land = new T.Group();
   for (const {geo,color,transforms} of batches.values()) {
     const mat=material(color);
     if(geo===leaf)mat.side=T.DoubleSide;
     const mesh=new T.InstancedMesh(geo,mat,transforms.length);
-    transforms.forEach((m,i)=>mesh.setMatrixAt(i,m));coast.add(mesh);
+    transforms.forEach((m,i)=>mesh.setMatrixAt(i,m));
+    (geo===box?coast:land).add(mesh);
   }
   const coastNext=coast.clone();scene.add(coast,coastNext);
-  function scroll(offset: number) {
+  const shores=[land,land.clone(),land.clone(),land.clone()];
+  scene.add(...shores);
+  function scroll(offset: number,road:RoadPosition|null) {
     const phase = (offset % loop + loop) % loop;
     coast.position.z = phase;
     coastNext.position.z = phase - loop;
+    // 道路标线和护栏连续滚动，岩壁和棕榈只出现在海岸段。
+    const start=Math.floor(offset/tileLength)*tileLength;
+    shores.forEach((group,i)=>{
+      const at=start+(i-1)*tileLength;
+      const part=road && (at<road.section.start?road.previous:at>=road.section.end?road.next:road.section);
+      group.visible=!part || part.id==='coast'||part.id==='dawn';
+      group.position.z=offset-at;
+    });
   }
   return {scroll, roadMaterial: material(road), rocks};
 }

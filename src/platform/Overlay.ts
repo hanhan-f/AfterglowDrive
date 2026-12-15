@@ -5,9 +5,13 @@ import {airTime, readout, StuntDisplay} from './StuntDisplay';
 import type {HighwayRun} from '../simulation/HighwayRun';
 import {weatherPresets} from '../simulation/CoastalWeather';
 import {drawDriveMenu,drawPauseMenu} from './DriveMenu';
+import {drawDriveFeedback} from './DriveFeedback';
+import {racingCanvas} from './RacingCanvas';
+import {carPrices,parts,upgradePrices,maxLevel,partNames,paints,paintByLevel,type Part} from '../economy/catalog';
+import {ownsCar} from '../storage/playerProfile';
 import {drawDrivingSettings} from './DrivingSettings';
 import {loadAssetPack} from './subpackages';
-import {stuntCoins} from '../economy/rewards';
+import {closePassReward,stuntCoins} from '../economy/rewards';
 import type {DrivingGame, GameState, Telemetry} from '../game/DrivingGame';
 import type {Control} from '../input/DrivingInput';
 import type {UiCue} from '../game/DrivingAudio';
@@ -19,6 +23,18 @@ const mouseId = -1;
 const ink = '#172d32', paper = '#fff1d4', amber = '#f5b967', glass = 'rgba(19,39,43,.91)';
 const mint = '#77f5ce';
 const art = {left:'steer-left',right:'steer-right',brake:'brake',gas:'accelerator',pause:'pause'};
+
+function recommendation(s:GameState) {
+  const {balance,loadouts,selected}=s.profile;
+  const levels=loadouts[selected].levels;
+  const part:Part|undefined=levels.paintwork===0?'paintwork':
+    parts.filter(p=>levels[p]<maxLevel).sort((a,b)=>levels[a]-levels[b])[0];
+  if(!ownsCar(s.profile,'trail') && balance>=carPrices.trail)return {text:'已可解锁薄荷越野',part:null};
+  if(!part)return {text:'当前车辆已全部升满',part:null};
+  const price=upgradePrices[levels[part]];
+  const name=part==='paintwork'?paints[paintByLevel[levels[part]+1]!].name:partNames[part]+' Lv.'+(levels[part]+1);
+  return {text:name+(balance>=price?'  ·  '+price+' 币可升级':'  ·  还差 '+(price-balance)+' 币'),part};
+}
 
 export class Overlay {
   private surface = createCanvas();
@@ -114,6 +130,7 @@ export class Overlay {
   private keyboard(e:WechatMinigame.OnKeyDownListenerResult,pressed:boolean) {
     if(pressed && this.state?.phase!=='running' && this.state?.phase!=='countdown')return;
     const code=e.code || (/^[wasd]$/i.test(e.key)?'Key'+e.key.toUpperCase():e.key);
+    if(pressed)this.game.audio.activate();
     this.game.input.key(code,pressed);
   }
   private mouseDown=(e:WechatMinigame.OnMouseDownListenerResult)=>{
@@ -150,7 +167,8 @@ export class Overlay {
       // 绿灯放行后仍需用原触点接收松手事件，否则倒计时中按住的踏板会卡住。
       if (!(this.state?.phase==='countdown' && state.phase==='running')) this.fingers.clear();
     }
-    if(state.phase!==this.state?.phase || state.workshop!==this.state?.workshop)this.garagePanel.reset();
+    if(state.phase!==this.state?.phase || state.workshop!==this.state?.workshop)
+      this.garagePanel.reset(state.workshop && this.state?.phase==='over'?recommendation(state).part:null);
     this.state=state;
     this.dirty=true;
   };
@@ -289,7 +307,7 @@ export class Overlay {
     readout(c,hud.speed+' km/h',5,17,24,paper);
     if(s.trial || s.driveMode!=='endless') readout(c,'剩余 '+hud.secondsLeft+' 秒',130,18,15,hud.secondsLeft<=5?'#ff927d':amber);
     readout(c,hud.distance+' m    ·    超车 '+hud.passes,5,43,16,paper);
-    readout(c,hud.clock+'  '+weatherPresets[hud.weather].label,5,64,14,amber);
+    readout(c,hud.clock+'  '+weatherPresets[hud.weather].label+'  ·  '+hud.road.section.name,5,64,14,amber);
     const relay=hud.relay;
     if(relay && !s.trial && s.phase!=='impact') {
       const color=relay.bonus===6?amber:mint;
@@ -307,42 +325,66 @@ export class Overlay {
     }
     c.restore();
     if (s.phase==='running' || s.phase==='countdown') {
+      if(hud.guide?.aligning)c.globalAlpha=.35;
       this.control('left','左转',0,h-74,92,74);
       this.control('right','右转',96,h-74,92,74);
       this.control('brake','刹车',w-176,h-66,94,66);
+      c.globalAlpha=1;
       this.control('gas','油门',w-76,h-98,76,98);
       this.control('pause','暂停',w-50,this.toolsY,50,50);
       this.button('鸣笛',w-120,this.toolsY+4,64,()=>this.game.audio.horn(),false,44,'silent');
       if (s.startSignal!==null) {
         readout(c,String(s.startSignal || '起步'),w/2,h*.28+27,36,s.startSignal?amber:mint,'center');
-      }
+      } else if(!s.trial)drawDriveFeedback(c,hud,w,h,this.desktop);
     }
   }
   private summary(s:GameState,hud:Telemetry) {
     const revive=s.phase==='revive';
-    const relay=hud.relay;
-    const showStunts=!s.trial && hud.stunts.airtimeMs>0;
-    const extra=showStunts && relay?28:0;
-    const panelHeight=232+extra;
-    const g=this.game,x=(this.width-390)/2,y=(this.height-panelHeight)/2;
-    const buttonsY=y+166+extra;
-    this.rect(x,y,390,panelHeight,glass);
-    this.rect(x,y,4,panelHeight,amber);
-    this.label(revive?'车辆已停稳':relay?'追时接力结算':'本局结算',x+18,y+32,26,paper,true);
-    this.label(hud.distance+' m     ·     超车 '+hud.passes+' 次',x+18,y+80,22,paper,true);
-    this.label(revive?'剩余 1 次复活机会':
-      s.saveError || (s.receipt?'本局 +'+s.receipt.total+' 里程币　·　余额 '+s.receipt.balance:'正在保存…'),x+18,y+119,16,amber);
-    if (relay) this.label('过门 '+relay.passed+' 道   ·   最高连击 '+relay.bestStreak+
-      (s.receipt?'   ·   含过门奖励 '+s.receipt.gateBonus+' 币':''),x+18,y+145,15,mint,true);
-    if (showStunts) {
-      const coins=s.receipt?.stuntBonus ?? stuntCoins(hud.stunts);
-      this.label('滞空 '+airTime(hud.stunts.airtimeMs)+' 秒   ·   横滚 '+hud.stunts.rolls+' 圈   ·   特技 +'+coins+' 币',
-        x+18,y+145+extra,15,mint,true);
+    const {relay,progress:p,stunts,distance}=hud;
+    const {receipt:r,previousBest:best}=s;
+    const score=relay?relay.passed:distance,unit=relay?' 道':' m';
+    const record=score>best?(best?'刷新纪录  +'+(score-best)+unit:'首个纪录'):
+      score===best && best>0?'追平纪录':'距破纪录还差 '+(best-score+1)+unit;
+    const rows:string[]=[];
+    if(relay)rows.push('过门 '+relay.passed+' 道   ·   最高连击 '+relay.bestStreak+(r?'   ·   含过门奖励 '+r.gateBonus+' 币':''));
+    if(stunts.airtimeMs)rows.push('滞空 '+airTime(stunts.airtimeMs)+' 秒   ·   横滚 '+stunts.rolls+' 圈   ·   特技 +'+stuntCoins(stunts)+' 币');
+    if(p.closePasses) {
+      const bonus=r?.passBonus ?? closePassReward(p.closePasses,p.goldenPasses);
+      const golden=p.goldenPasses?'（含双倍 '+p.goldenPasses+' 次）':'';
+      rows.push('惊险超车 '+p.closePasses+' 次'+golden+'   ·   奖励 +'+bonus+' 币');
     }
+    const g=this.game,c=this.ctx,w=452,h=(revive?188:232)+rows.length*22;
+    const x=(this.width-w)*.28,y=(this.height-h)/2;
+    const {band,checks,stripes}=racingCanvas(c);
+    const fill=c.createLinearGradient(x,y,x+w,y+h);
+    fill.addColorStop(0,'rgba(12,26,42,.98)');fill.addColorStop(1,'rgba(14,40,50,.95)');
+    band(x,y,w,h,0,fill,'#73838b');
+    band(x,y,w,46,0,'#233d4b');checks(x+w,y,46,10,true);
+    stripes(x+16,y+17);
+    this.label(revive?'还可以复活一次':relay?'追时接力结算':'本局结算',x+48,y+24,21,paper,true);
+    this.label(revive?'保留里程与奖励':record,x+327,y+24,16,amber,true,true);
+    this.label(distance+' m     ·     超车 '+hud.passes+' 次',x+16,y+68,22,paper,true);
+    const {target,coins}=p.goal;
+    this.label(target+' m 目标还差 '+(target-distance)+' m  ·  奖励 '+coins+' 币',x+16,y+96,15,amber,true);
+    if(r?.milestoneBonus)this.label('里程碑 +'+r.milestoneBonus+' 币',x+310,y+96,14,mint,true);
+    rows.forEach((row,i)=>this.label(row,x+16,y+119+22*i,15,mint,true));
+    const buttonsY=y+h-59;
+    if(revive) {
+      this.button('复活',x+16,buttonsY,206,()=>g.revive(),true);
+      this.button('结束本局',x+230,buttonsY,206,()=>g.declineRevive());
+      return;
+    }
+    this.rect(x+16,buttonsY-63,w-32,1,'#45606b');
+    this.label(s.saveError || (r?'本局 +'+r.total+' 里程币　·　余额 '+r.balance:'正在保存…'),x+16,buttonsY-45,17,paper,true);
     if (s.saving) return;
-    if (s.saveError) {this.button('重试保存',x+18,buttonsY,354,()=>void g.saveResult(),true);return;}
-    this.button(revive?'复活':'再来一局',x+18,buttonsY,168,()=>revive?g.revive():void g.start(true),true);
-    this.button(revive?'结束本局':s.trial?'结束试驾':'主菜单',x+200,buttonsY,172,()=>revive?g.declineRevive():s.trial?g.endTrial():g.returnToMenu());
+    if (s.saveError) {this.button('重试保存',x+16,buttonsY,w-32,()=>void g.saveResult(),true);return;}
+    const next=recommendation(s);
+    const gap=carPrices.trail-s.profile.balance;
+    const trail=gap>0 && !ownsCar(s.profile,'trail')?'　　薄荷越野还差 '+gap+' 币':'';
+    this.label(next.text+trail,x+16,buttonsY-20,15,amber);
+    this.button('再来一局',x+16,buttonsY,154,()=>void g.start(true),true);
+    this.button(next.part?'去改装':'去车库',x+178,buttonsY,132,()=>void g.openGarage(!!next.part));
+    this.button('主菜单',x+318,buttonsY,118,()=>g.returnToMenu());
   }
   private layout() {
     return garageLayout(this.width,this.height,Math.max(38,this.walletCenterY+21),!!this.state?.workshop);

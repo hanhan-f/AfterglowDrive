@@ -80,10 +80,12 @@ function setup(root,useWebGL1,desktop,packs) {
     return clear.apply(this,args);
   };
   CanvasRenderingContext2D.prototype.fillText=function(label,x,y,...rest) {
-    if(label==='开始驾驶') hudContext=this;
+    if(label==='开始驾驶' || String(label).endsWith(' km/h')) hudContext=this;
     layerLabels.get(this)?.add(label);
-    const pos=this.getTransform().transformPoint(new DOMPoint(x,y));
-    labels.set(label,{clientX:pos.x,clientY:pos.y,identifier:1,font:this.font,color:this.fillStyle});
+    const matrix=this.getTransform();
+    const pos=matrix.transformPoint(new DOMPoint(x,y));
+    labels.set(label,{clientX:pos.x,clientY:pos.y,identifier:1,font:this.font,color:this.fillStyle,
+      scale:Math.hypot(matrix.a,matrix.b),alpha:this.globalAlpha,centerX:this.canvas.width/2});
     return original.call(this,label,x,y,...rest);
   };
   const audioLog=[];
@@ -130,7 +132,7 @@ function setup(root,useWebGL1,desktop,packs) {
   }
   function event(name,info) {for(const cb of callbacks[name]||[])cb(info);}
   window.testGame={
-    errors, labels, event, images, held, audioLog, downloads, toasts,
+    errors, labels, event, images, held, audioLog, downloads, toasts,store,
     step(n=1,ms=20){for(let i=0;i<n;i++){time+=ms;const batch=Array.from(frames.values());frames.clear();batch.forEach(fn=>fn(time));}},
     click(label){
       const p=labels.get(label);if(!p)throw Error('缺少按钮 '+label);
@@ -147,7 +149,7 @@ function setup(root,useWebGL1,desktop,packs) {
     }
   };
 }
-try {
+async function smoke() {
   await connect();
   const {targetId}=await command('Target.createTarget',{url:'about:blank'});
   const {sessionId}=await command('Target.attachToTarget',{targetId,flatten:true});
@@ -168,14 +170,179 @@ try {
   const {subpackages}=JSON.parse(await readFile(new URL('../game.json',import.meta.url),'utf8'));
   for(const pack of subpackages)await readFile(new URL('../'+pack.root+'game.js',import.meta.url));
   await evaluate('document.head.appendChild(Object.assign(document.createElement("base"),{href:'+JSON.stringify(root)+'}));('+setup.toString()+')('+JSON.stringify(root)+','+process.argv.includes('--webgl1')+','+desktop+','+JSON.stringify(subpackages)+')');
-  const bundle=await readFile(new URL('../runtime/afterglow.js',import.meta.url),'utf8');
+  const route=process.argv.includes('--route');
+  let bundle=await readFile(new URL('../runtime/afterglow.js',import.meta.url),'utf8');
+  if(route) {
+    // 测试包只增加局面定位入口，正式产物不暴露游戏对象。
+    const {build}=await import('esbuild');
+    const source=await readFile(new URL('../src/main.ts',import.meta.url),'utf8');
+    const result=await build({stdin:{contents:source.replace('overlay.bind(game);','overlay.bind(game);Object.assign(globalThis.testGame,{game,player});'),
+      resolveDir:join(process.cwd(),'src'),loader:'ts'},bundle:true,minify:true,target:'es2018',inject:['src/platform/decoder.js'],write:false});
+    bundle=result.outputFiles[0].text;
+  }
+  const fresh=process.argv.includes('--first-drive');
+  if(fresh)await evaluate('testGame.store.clear()');
   const glVersion = process.argv.includes('--webgl1') ? 'undefined' : 'window.WebGL2RenderingContext';
   await evaluate('new Function("window","document","self","WebGL2RenderingContext",'+JSON.stringify(bundle)+')(undefined,undefined,undefined,'+glVersion+')');
   for(let i=0;i<60;i++) {
-    if(await evaluate('testGame.step(); testGame.labels.has("开始驾驶") || testGame.errors.length>0'))break;
+    if(await evaluate('testGame.step(); testGame.labels.has("'+(fresh?'首驾 1/3':'开始驾驶')+'") || testGame.errors.length>0'))break;
     await new Promise(r=>setTimeout(r,100));
   }
   assert.deepEqual(await evaluate('testGame.errors'),[]);
+  if(route) {
+    await evaluate('testGame.fixedRandom=.05;testGame.click("开始驾驶");testGame.step(4,60)');
+    const second=await evaluate('testGame.game.weather.road.next.id');
+    await evaluate('testGame.game.pause();testGame.step();testGame.click("重新开始");testGame.step(4,60)');
+    assert.notEqual(await evaluate('testGame.game.weather.road.next.id'),second);
+    await evaluate(`
+      const weather=testGame.game.weather;
+      weather.reset(new weather.route.constructor(26,true));
+      testGame.seek=(distance)=>{
+        const g=testGame.game;
+        g.run.reset();
+        g.run.roadEvents=null;
+        g.run.distance=distance;g.run.speed=32;
+        g.run.progress.advance(0,distance);g.run.progress.goalLeft=0;
+        g.run.traffic.forEach((car,i)=>{if(car.z<0)car.z=-35-i*32;});
+        testGame.step(2,50);
+      };
+      testGame.measure=()=>{
+        const gl=document.querySelector('canvas').getContext(${JSON.stringify(process.argv.includes('--webgl1')?'webgl':'webgl2')});
+        const sample=new Uint8Array(4),times=[];
+        for(let i=0;i<14;i++){
+          const start=performance.now();
+          testGame.step(1,20);
+          gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,sample);
+          if(i>=2)times.push(performance.now()-start);
+        }
+        return Math.round(10000/times.reduce((a,b)=>a+b,0)*times.length)/10;
+      }`);
+    for(const [name,distance,id=name] of [['coast',150],['approach',413,'coast'],['tunnel',572],['exit',762,'tunnel'],['bridge',976],
+      ['storm',1570],['city',2180],['neon',2490],['bridge-rain',3010,'bridge'],['dawn',3700]]) {
+      await evaluate('testGame.seek('+distance+')');
+      assert.equal(await evaluate('testGame.game.weather.road.section.id'),id);
+      if(name==='approach')assert.ok(await evaluate('[...testGame.labels.keys()].some(t=>t.startsWith("海岬隧道 "))'));
+      if(name==='storm'||name==='bridge-rain')assert.equal(await evaluate('testGame.game.weather.rain'),1);
+      await preview('route-'+name);
+      console.log(name,await evaluate('testGame.measure()'),'fps');
+    }
+    await evaluate('testGame.seek(5910)');
+    assert.equal(await evaluate('testGame.game.weather.rain'),0);
+    await evaluate('testGame.seek(6205)');
+    await preview('route-storm-exit');
+    await evaluate('testGame.step(18,100)');
+    assert.ok(await evaluate('testGame.game.weather.tunnel===0 && testGame.game.weather.rain===1'));
+    await preview('route-after-exit');
+    for(const [time,mode] of [['12:00','clear'],['23:00','clear'],['12:00','rain']]) {
+      await evaluate(`testGame.game.setTime("${time}");testGame.game.setWeather("${mode}");testGame.seek(565)`);
+      assert.equal(await evaluate('testGame.game.weather.clock'),time);
+      assert.equal(await evaluate('testGame.game.weather.kind'),mode);
+      assert.equal(await evaluate('testGame.player.lenses.frontLens.emissiveIntensity'),2);
+      await preview('route-tunnel-'+time.slice(0,2)+'-'+mode);
+      await evaluate('testGame.seek(850)');
+      assert.equal(await evaluate('testGame.player.lenses.frontLens.emissiveIntensity>0'),time==='23:00'||mode==='rain');
+    }
+    await evaluate(`testGame.game.setTime("auto");testGame.game.setWeather("auto");
+      testGame.game.run.reset();testGame.game.run.traffic=[];testGame.game.run.distance=2210;
+      testGame.game.run.speed=52;testGame.step(28,100)`);
+    assert.ok(await evaluate('[...testGame.labels.keys()].some(t=>t.startsWith("中道双跳"))'));
+    await preview('route-ramps');
+    await evaluate('testGame.step(38,100)');
+    await preview('route-leap');
+    await evaluate('testGame.step(90,100)');
+    assert.equal(await evaluate('testGame.audioLog.filter(s=>s.endsWith("/launch.wav")).length'),2);
+    assert.equal(await evaluate('testGame.game.phase'),'running');
+    assert.deepEqual(await evaluate('testGame.errors'),[]);
+    return;
+  }
+  if(fresh) {
+    const has=label=>evaluate('testGame.labels.has('+JSON.stringify(label)+')');
+    const press=(down,x,code)=>evaluate(desktop?
+      'testGame.event("Key'+(down?'Down':'Up')+'",{code:"'+code+'"})':
+      'testGame.event("Touch'+(down?'Start':'End')+'",{changedTouches:[{identifier:7,clientX:'+x+',clientY:310}]})');
+    assert.ok(await has('首驾 1/3') && !await has('开始驾驶'));
+    await evaluate('testGame.fixedRandom=.45;Promise.all(testGame.images.map(img=>img.decode()))');
+    await preview('intro-gas');
+    await press(true,645,'KeyW');
+    await evaluate('testGame.step(25,100)');
+    assert.ok(await has('已对准跳板，直行飞跃'));
+    await preview('intro-ramp');
+    await evaluate('testGame.step(20,100)');
+    assert.ok(await has('滞空'));
+    await preview('intro-flight');
+    await evaluate('testGame.step(28,100)');
+    await press(false,645,'KeyW');
+    assert.ok(await has('首驾 2/3'));
+    await preview('intro-steer');
+    await press(true,192,'ArrowRight');
+    await evaluate('testGame.step(4,100)');
+    await press(false,192,'ArrowRight');
+    await evaluate('testGame.step(4,100)');
+    assert.ok(await has('首驾 3/3'));
+    await preview('intro-brake');
+    await press(true,555,'KeyS');
+    await evaluate('testGame.step(4,100)');
+    await press(false,555,'KeyS');
+    assert.ok(await has('松开刹车，恢复自动巡航'));
+    await press(true,98,'ArrowLeft');
+    await evaluate('testGame.step(4,100)');
+    await press(false,98,'ArrowLeft');
+    assert.ok(await has('自由驾驶'));
+    // 找到撞击首帧，避免用固定车流到达时间推测弹窗时机。
+    await evaluate('for(let i=0;i<100 && testGame.labels.has("鸣笛");i++)testGame.step(1,100)');
+    await evaluate('testGame.step(7,100)');
+    assert.ok(!await has('复活'));
+    await evaluate('testGame.step(4,100)');
+    assert.ok(await has('复活'));
+    await preview('intro-revive');
+    await evaluate('testGame.click("复活");testGame.step()');
+    assert.ok(await has('1'));
+    await evaluate('testGame.step(1,1000)');
+    assert.ok(await has('起步'));
+    await evaluate('testGame.step(105,115)');
+    await evaluate('testGame.step()');
+    assert.ok(await has('本局结算') && await has('去改装'));
+    await preview('intro-result');
+    await evaluate('delete testGame.fixedRandom;testGame.click("去改装")');
+    await evaluate('testGame.step();testGame.click("去改装")');
+    assert.ok(await evaluate('testGame.step();testGame.labels.has("车身涂装升级")'));
+    await preview('intro-paint');
+    await evaluate('testGame.click("返回车库");testGame.step();testGame.fixedRandom=.05;testGame.click("开始驾驶");testGame.step(2,100)');
+    assert.ok(!await has('首驾 1/3') && await has('鸣笛'));
+    await evaluate('testGame.step(44,100)');
+    assert.ok(await evaluate('[...testGame.labels.keys()].some(t=>t.endsWith("超车 1"))'));
+    assert.ok(!await evaluate('[...testGame.labels.keys()].some(t=>/连超|惊险超车|超车.*币/.test(t))'));
+    await preview('normal-pass');
+    await evaluate('testGame.event("Hide");testGame.event("Show");testGame.step();testGame.click("重新开始");testGame.step()');
+    await press(true,98,'ArrowLeft');
+    await evaluate('testGame.step(2,100)');
+    await press(false,98,'ArrowLeft');
+    // 同一条路向左微调 0.2 秒，贴车经过。检查上方特技层的冲击、回弹和淡出。
+    await evaluate('testGame.step(37,100)');
+    const burst=()=>evaluate('testGame.labels.get("惊险超车")');
+    assert.ok(!await burst());
+    await evaluate('testGame.step(3,96)');
+    const peak=await burst();
+    assert.ok(peak && Math.abs(peak.clientX-peak.centerX)<1 && await has('+5'));
+    await preview('close-pass');
+    await evaluate('testGame.step(1,90)');
+    const rebound=await burst();
+    await evaluate('testGame.step(4,90)');
+    const rest=await burst();
+    assert.ok(peak.scale>rest.scale*1.18 && rebound.scale<rest.scale*.98);
+    await preview('close-pass-rest');
+    await evaluate('testGame.step(5,110)');
+    assert.ok((await burst()).alpha<1);
+    await evaluate('testGame.step(6,100)');
+    assert.ok(!await burst());
+    assert.equal(await evaluate('testGame.audioLog.filter(t=>t.endsWith("/close-pass.wav")).length'),1);
+    await evaluate('testGame.step(45,100);testGame.click("结束本局")');
+    assert.ok(await evaluate('testGame.step();testGame.labels.has("惊险超车 1 次   ·   奖励 +5 币")'));
+    await preview('close-pass-result');
+    assert.deepEqual(await evaluate('testGame.errors'),[]);
+    console.log('WebGL 首驾教学、飞跃、快速复活、结算改装与再次开局通过。');
+    return;
+  }
   assert.equal(await evaluate('testGame.labels.has("开始驾驶")'),true);
   assert.deepEqual(await evaluate('testGame.downloads'),['controls']);
   assert.equal(await evaluate('testGame.labels.has("落日公路") || testGame.labels.has("AFTERGLOW DRIVE")'),false);
@@ -202,6 +369,9 @@ try {
   assert.ok(await evaluate('testGame.labels.has("18:00") && testGame.labels.has("关")'));
   await evaluate('testGame.click("− 30 分");testGame.step();testGame.click("关");testGame.step()');
   assert.ok(await evaluate('testGame.labels.has("17:30") && testGame.labels.has("开")'));
+  assert.notEqual(await evaluate('testGame.labels.get("随路段").color'),selected);
+  await evaluate('testGame.click("随路段");testGame.step()');
+  assert.equal(await evaluate('testGame.labels.get("随路段").color'),selected);
   await evaluate('testGame.click("返回");testGame.step()');
   await evaluate('testGame.click("限时挑战");testGame.step()');
   assert.ok(await evaluate('testGame.labels.has("60 秒内驶出最远里程")'));
@@ -433,6 +603,9 @@ try {
   assert.ok(await evaluate('[...testGame.labels.keys()].some(t=>t.startsWith("0 m ") && t.endsWith("超车 0"))'));
   assert.deepEqual(await evaluate('testGame.errors'),[]);
   console.log('WebGL 冒烟通过：菜单、暂停、车库、改装、追时接力、特技奖励、限时驾驶、切后台与恢复、音效触发和解码。');
+}
+try {
+  await smoke();
 } finally {
   if(socket?.readyState===1) await command('Browser.close').catch(()=>{});
   socket?.close();

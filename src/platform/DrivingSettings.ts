@@ -103,7 +103,8 @@ export function drawDrivingSettings(c:CanvasRenderingContext2D,g:DrivingGame,s:G
     text(label,left+32,y,15);
     c.fillStyle='#324b5a';c.fillRect(left,y+26,width,1);
   }
-  row('time','时间',168);
+  choice('随路段',left,148,74,40,s.autoTime,()=>g.setTime('auto'));
+  c.fillStyle='#324b5a';c.fillRect(left,194,width,1);
   const shift=(step:number)=>{
     const [hour,minute]=s.clock.split(':').map(Number), value=(hour*60+minute+step+1440)%1440;
     g.setTime(String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0'));

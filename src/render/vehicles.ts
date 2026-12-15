@@ -223,21 +223,27 @@ export function createVehicles(scene: T.Scene, {piece, material, cylinder}: Shap
   const previewLamps = [-.69, .69].map(x => addHeadlight(preview, new T.Vector3(x, 1.03, 0)));
   scene.add(preview);
 
+  const goldRing=new T.RingGeometry(.92,1,32).rotateX(-Math.PI/2);
+  const goldPaint=new T.MeshBasicMaterial({color:0xffc341,transparent:true,opacity:.88,depthWrite:false});
   function createTrafficModel(geometry: T.BufferGeometry) {
     const mesh = new T.Mesh(geometry, fleetMaterials);
     const beam = new T.Mesh(beamShape, beamPaint);
     const halo = new T.Mesh(haloShape, haloPaint);
-    mesh.add(beam, halo);
+    const ring=new T.Mesh(goldRing,goldPaint);
+    ring.position.y=.034;
+    mesh.add(beam, halo, ring);
     scene.add(mesh);
-    return {mesh, beam, halo, nose: 0};
+    return {mesh, beam, halo, ring, nose: 0};
   }
 
-  function updateTraffic(traffic: readonly TrafficCar[]) {
+  function updateTraffic(traffic: readonly TrafficCar[],golden:boolean) {
     // 车流会按纵向位置重排，同一池槽下一帧可能对应另一辆车，车型和灯的位置都要重新匹配。
     traffic.forEach((car,i)=>{
       const geometry = car.kind === 'sedan' ? sedans[car.style] : utility[car.kind];
       const model = pool[i] ??= createTrafficModel(geometry);
-      const {mesh, beam, halo} = model;
+      const {mesh, beam, halo, ring} = model;
+      ring.visible=golden && !car.passed && car.z<0;
+      if(ring.visible)ring.scale.set(car.halfWidth+.28,1,car.halfLength+.4);
       mesh.visible = true;
       mesh.geometry = geometry;
       mesh.position.set(car.x,0,car.z);

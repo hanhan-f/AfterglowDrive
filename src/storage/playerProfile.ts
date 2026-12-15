@@ -27,6 +27,16 @@ export function ownsCar(profile: Profile, vehicle: PlayableKind) {
   return profile.owned.includes(vehicle + '.vehicle');
 }
 const profileKey = 'afterglow.minigame.profile.v1';
+// 资源和输入就绪后才留标记，暂停退出或杀进程也不会重复教学。
+export function claimFirstDrive() {
+  const marker='afterglow.minigame.firstDrive';
+  try {
+    if([profileKey,marker,'afterglow.vehicle','afterglow.distance','afterglow.timed.distance']
+      .some(key=>wx.getStorageSync(key)!==''))return false;
+    wx.setStorageSync(marker,true);
+    return true;
+  } catch {return false;}
+}
 type Save = {profile: Profile; receipt: Receipt | null};
 
 function load(): Save {

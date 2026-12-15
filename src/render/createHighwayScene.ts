@@ -2,6 +2,7 @@ import * as T from 'three';
 import {wreckAxes, wreckGroundHeight} from '../simulation/collision';
 import {createAtmosphere} from './atmosphere';
 import {createCoast} from './coast';
+import {createRoadScenery} from './roadScenery';
 import {createImpactEffects} from './impactEffects';
 import {createVehicles} from './vehicles';
 import {createShapes} from './shapes';
@@ -54,6 +55,7 @@ export function createHighwayScene(canvas: HTMLCanvasElement, overlay: import(".
   function rand() {seed = (Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
   const shapes = createShapes();
   const coast = createCoast(scene, shapes, rand);
+  const scenery=createRoadScenery(scene,shapes.box);
   const vehicles = createVehicles(scene, shapes, player);
   const menuShadow=createMenuShadow();
   scene.add(menuShadow);
@@ -121,7 +123,9 @@ export function createHighwayScene(canvas: HTMLCanvasElement, overlay: import(".
       scene.add(hero, vehicles.preview);
       renderer.shadowMap.enabled = false;
     }
-    coast.scroll(offset);
+    const road=menu?null:weather.road;
+    coast.scroll(offset,road);
+    scenery(offset,weather.elapsed,road);
     const size = playerBodies[visiblePlayer?.kind ?? run.playerModel].wreckSize;
     const hit=run.impact;
     // 碰撞后公路里程冻结，车身在世界 −Z 方向还会继续滑行。
@@ -136,7 +140,7 @@ export function createHighwayScene(canvas: HTMLCanvasElement, overlay: import(".
     }
     updateBurst(hit);
     updateGate(hit || showResult || menu ? null : run.relay,run.distance);
-    vehicles.updateTraffic(run.traffic);
+    vehicles.updateTraffic(run.traffic,!menu && !hit && !showResult && run.progress.goldenLeft>0);
     const portrait=camera.aspect<.85;
     // 横屏菜单用更低、更近的后侧机位，把车辆留在模式卡和出发按钮之间。
     const menuHero=menu && camera.aspect>=1;

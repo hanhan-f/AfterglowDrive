@@ -34,6 +34,7 @@ for(const model of ['sedan','trail']) {
       until(run,()=>!run.jump);
       assert.equal(run.crashed,false);
       assert.equal(run.passes,1);
+      assert.equal(run.progress.closePasses,0);
       assert.equal(run.stunts.rolls,0);
       assert.equal(run.lastStunt.coins,Math.floor(run.stunts.airtimeMs/500));
       return {peak,range:run.distance-start,coins:run.lastStunt.coins};

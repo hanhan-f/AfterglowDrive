@@ -122,11 +122,13 @@ test('资源可读取，音效缓存有上限，倒计时与车库操作都可�
   audio.enter('countdown');audio.enter('running');audio.control('gas');audio.control('brake');audio.horn();
   audio.update({speed:30,traffic:[],bulletTime:0},-1,0);
   audio.launch(35);audio.roll();audio.land(true,true);audio.gate(4);audio.gate(6);
+  audio.closePass();audio.closePass();
+  assert.equal(played.filter(s=>s==='close-pass.wav').length,1);
   audio.enter('impact');audio.impact(true);audio.enter('over');
   assert.ok(voices.size<=13);
   assert.ok(played.includes('count.wav') && played.includes('upgrade.wav') && played.includes('finish.wav'));
   const wav=[...sources].filter(s=>s.endsWith('.wav'));
-  assert.equal(wav.length,24);
+  assert.equal(wav.length,25);
   for(const name of wav){
     const b=readFileSync(new URL('../'+name,import.meta.url));
     assert.equal(b.toString('ascii',0,4),'RIFF');

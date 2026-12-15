@@ -37,6 +37,8 @@ export interface TrafficCar {
   speed: number;
   style: number;
   passed: boolean;
+  closePass?: boolean;
+  twinRamp?: 'first' | 'second';
   crashBraking?: boolean;
   lastWreckHit?: number;
 }

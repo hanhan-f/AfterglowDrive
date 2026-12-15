@@ -14,6 +14,7 @@ const samples={
   lift:'sfx/lift', upgrade:'sfx/upgrade', throttle:'sfx/throttle',
   count:'sfx/count', go:'sfx/go', launch:'sfx/launch', roll:'sfx/roll', land:'sfx/land',
   trick:'sfx/trick', combo:'sfx/combo', miss:'sfx/miss', finish:'sfx/finish',
+  closePass:'sfx/close-pass',
   horn:'horn-tap', impact:'body-hit', brake:'brake-chirp', gate:'relay-chime',
 };
 type Shot=keyof typeof samples;
@@ -160,6 +161,11 @@ export class DrivingAudio {
     this.shot('launch',.46+.12*intensity,.93+.18*intensity);
   }
   roll() { this.shot('roll',.33); }
+  milestone() {this.shot('upgrade',.26,1.15);}
+  closePass() {
+    this.shot('closePass',.52,1,160);
+    this.duckUntil=Date.now()+340;
+  }
   land(roll:boolean,reward:boolean) {
     this.shot('land',.41);
     if(reward)this.shot('trick',roll ? .36 : .24,roll?1.18:.9);
