@@ -1,0 +1,45 @@
+{
+  "dimensions_LWH": [
+    4.114,
+    2.13,
+    1.857
+  ],
+  "triangles": 5552,
+  "wheels": {
+    "nodes": [
+      "RX_Wheel_Front_L",
+      "RX_Wheel_Front_R",
+      "RX_Wheel_Rear_L",
+      "RX_Wheel_Rear_R"
+    ],
+    "radius": 0.385
+  },
+  "paint": "RX_BodyPaint",
+  "headlights": [
+    "RX_Socket_Headlamp_L",
+    "RX_Socket_Headlamp_R"
+  ],
+  "sockets": [
+    "RX_Socket_Headlamp_L",
+    "RX_Socket_Headlamp_R"
+  ],
+  "lenses": {
+    "frontLens": "RX_Headlamp",
+    "rearLens": "RX_TailLamp",
+    "frontFogLens": "RX_FrontFog",
+    "rearFogLens": "RX_RearFog"
+  },
+  "materials": [
+    "RX_BodyPaint",
+    "RX_Carbon",
+    "RX_Dark",
+    "RX_FrontFog",
+    "RX_Glass",
+    "RX_Headlamp",
+    "RX_Lime",
+    "RX_RearFog",
+    "RX_Steel",
+    "RX_TailLamp",
+    "RX_WheelFinish"
+  ]
+}

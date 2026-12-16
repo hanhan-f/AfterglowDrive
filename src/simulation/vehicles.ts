@@ -22,6 +22,10 @@ export type VehicleKind = keyof typeof trafficBodies;
 export const playerBodies = {
   sedan: {...trafficBodies.sedan, wreckSize: [.96, .69, 2.06]},
   trail: {halfLength: 1.71, halfWidth: .94, wreckSize: [1, 1.065, 1.78]},
+  ambulance:{...trafficBodies.ambulance,wreckSize:[1.10,1.38,2.97]},
+  truck:{...trafficBodies.truck,wreckSize:[1.14,1.54,3.68]},
+  nitro:{halfLength:2.17,halfWidth:.94,wreckSize:[1.02,.645,2.29]},
+  stunt:{halfLength:1.89,halfWidth:.95,wreckSize:[1.02,.93,2.05]},
 } as const;
 export type PlayableKind = keyof typeof playerBodies;
 export type GarageKind = VehicleKind | PlayableKind;
@@ -38,12 +42,15 @@ export interface TrafficCar {
   style: number;
   passed: boolean;
   closePass?: boolean;
+  grazed?: boolean;
+  yielded?:boolean;
+  shift?:{to:number;elapsed:number};
   twinRamp?: 'first' | 'second';
   crashBraking?: boolean;
   lastWreckHit?: number;
 }
 
-export interface Impact {
+export interface WreckMotion {
   time: number;
   x: number;
   z: number;
@@ -59,6 +66,15 @@ export interface Impact {
   hitX: number;
   hitZ: number;
   grounded: boolean;
+}
+
+export const struckLifetime=1.9;
+export interface StruckSedan extends WreckMotion {
+  style: number;
+  strength: number;
+}
+
+export interface Impact extends WreckMotion {
   lastHit: number;
   hitCount: number;
   contacts: Set<number>;

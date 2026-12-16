@@ -1,0 +1,50 @@
+{
+  "dimensions_LWH": [
+    4.5915,
+    2.188,
+    1.291
+  ],
+  "triangles": 5680,
+  "wheels": {
+    "nodes": [
+      "GT_Wheel_Front_L",
+      "GT_Wheel_Front_R",
+      "GT_Wheel_Rear_L",
+      "GT_Wheel_Rear_R"
+    ],
+    "radius": 0.352
+  },
+  "paint": "GT_BodyPaint",
+  "headlights": [
+    "GT_Socket_Headlamp_L",
+    "GT_Socket_Headlamp_R"
+  ],
+  "sockets": [
+    "GT_Socket_Headlamp_L",
+    "GT_Socket_Headlamp_R",
+    "GT_Socket_Boost_L",
+    "GT_Socket_Boost_R"
+  ],
+  "lenses": {
+    "frontLens": "GT_Headlamp",
+    "rearLens": "GT_TailLamp",
+    "frontFogLens": "GT_FrontFog",
+    "rearFogLens": "GT_RearFog"
+  },
+  "materials": [
+    "GT_BodyPaint",
+    "GT_Boost",
+    "GT_Carbon",
+    "GT_Dark",
+    "GT_FrontFog",
+    "GT_Glass",
+    "GT_Headlamp",
+    "GT_RearFog",
+    "GT_Signal",
+    "GT_Silver",
+    "GT_Steel",
+    "GT_TailLamp",
+    "GT_WheelFinish",
+    "GT_White"
+  ]
+}

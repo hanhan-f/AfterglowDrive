@@ -1,0 +1,50 @@
+{
+  "dimensions_LWH": [
+    7.37,
+    2.632,
+    3.08
+  ],
+  "triangles": 8148,
+  "wheels": {
+    "nodes": [
+      "HX_Wheel_Front_L",
+      "HX_Wheel_Front_R",
+      "HX_Wheel_Middle_L",
+      "HX_Wheel_Middle_R",
+      "HX_Wheel_Rear_L",
+      "HX_Wheel_Rear_R"
+    ],
+    "radius": 0.5
+  },
+  "paint": "HX_BodyPaint",
+  "headlights": [
+    "HX_Socket_Headlamp_L",
+    "HX_Socket_Headlamp_R"
+  ],
+  "sockets": [
+    "HX_Socket_Headlamp_L",
+    "HX_Socket_Headlamp_R"
+  ],
+  "lenses": {
+    "frontLens": "HX_Headlamp",
+    "rearLens": "HX_TailLamp",
+    "frontFogLens": "HX_FrontFog",
+    "rearFogLens": "HX_RearFog"
+  },
+  "materials": [
+    "HX_BodyPaint",
+    "HX_Carbon",
+    "HX_Dark",
+    "HX_FrontFog",
+    "HX_Glass",
+    "HX_Gold",
+    "HX_Headlamp",
+    "HX_Panel",
+    "HX_RearFog",
+    "HX_Signal",
+    "HX_Silver",
+    "HX_Steel",
+    "HX_TailLamp",
+    "HX_WheelFinish"
+  ]
+}

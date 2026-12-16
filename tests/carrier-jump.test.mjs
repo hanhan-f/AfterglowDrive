@@ -36,6 +36,7 @@ for(const model of ['sedan','trail']) {
       assert.equal(run.passes,1);
       assert.equal(run.progress.closePasses,0);
       assert.equal(run.stunts.rolls,0);
+      assert.equal(run.landings,1);
       assert.equal(run.lastStunt.coins,Math.floor(run.stunts.airtimeMs/500));
       return {peak,range:run.distance-start,coins:run.lastStunt.coins};
     }
@@ -168,6 +169,7 @@ test('严重过转仍会翻车，提前松开方向可以正常落地',()=>{
       assert.equal(run.bulletTime,0);
       if(run.crashed) {
         assert.deepEqual(run.stunts,{airtimeMs:0,rolls:0});
+        assert.equal(run.landings,0);
         assert.ok(Math.cos(run.impact.roll)<Math.cos(35*Math.PI/180));
         for(let i=0;i<1800 && !run.wreckSettled;i++)run.stepImpact(dt);
         assert.ok(run.wreckSettled);

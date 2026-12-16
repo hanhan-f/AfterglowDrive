@@ -1,11 +1,14 @@
 import * as T from 'three';
-import {carrierDeck, deckHeight, playerBodies, trafficBodies, type GarageKind, type PlayableKind, type TrafficCar, type VehicleKind} from '../simulation/vehicles';
+import {carrierDeck, deckHeight, playerBodies, trafficBodies, struckLifetime, type GarageKind, type PlayableKind, type TrafficCar, type StruckSedan, type VehicleKind} from '../simulation/vehicles';
+import {wreckAxes,wreckGroundHeight} from '../simulation/collision';
 import {createCanvas, getTextureContext} from './canvas';
 import type {Shapes} from './shapes';
 import type {PlayerAsset} from './playerAsset';
 import {isPlayable} from '../assets/vehicles/catalog';
+import {shiftTime} from '../simulation/VehicleSkills';
 
-export function createVehicles(scene: T.Scene, {piece, material, cylinder}: Shapes, player: PlayerAsset) {
+export function createVehicles(scene: T.Scene, {piece, material, cylinder}: Shapes, player: PlayerAsset,
+  shadowTemplate:T.Mesh<T.PlaneGeometry,T.MeshBasicMaterial>) {
   const carColors=[0x347e89,0xc86049,0xe4d9c7,0x718096,0xb7c46e];
   const frontLens=new T.MeshStandardMaterial({color:0x646d72,emissive:0xffe1ac,emissiveIntensity:0});
   const rearLens=new T.MeshStandardMaterial({color:0x501b20,emissive:0xff2917,emissiveIntensity:0});
@@ -236,17 +239,28 @@ export function createVehicles(scene: T.Scene, {piece, material, cylinder}: Shap
     return {mesh, beam, halo, ring, nose: 0};
   }
 
-  function updateTraffic(traffic: readonly TrafficCar[],golden:boolean) {
+  // 被撞开的车只保留车身和落地投影，各自淡出，不改变普通车流的灯光或共享材质。
+  function createStruckModel() {
+    const mesh=new T.Mesh(sedans[0],fleetMaterial.clone());
+    mesh.material.transparent=true;
+    const shadow=shadowTemplate.clone();
+    shadow.material=shadowTemplate.material.clone();
+    scene.add(mesh,shadow);
+    return {mesh,shadow};
+  }
+  const struckPool:ReturnType<typeof createStruckModel>[]=[];
+  function updateTraffic(traffic: readonly TrafficCar[],golden:boolean,struck:readonly StruckSedan[]) {
     // 车流会按纵向位置重排，同一池槽下一帧可能对应另一辆车，车型和灯的位置都要重新匹配。
     traffic.forEach((car,i)=>{
       const geometry = car.kind === 'sedan' ? sedans[car.style] : utility[car.kind];
       const model = pool[i] ??= createTrafficModel(geometry);
       const {mesh, beam, halo, ring} = model;
-      ring.visible=golden && !car.passed && car.z<0;
+      ring.visible=golden && !car.passed && !car.yielded && car.z<0;
       if(ring.visible)ring.scale.set(car.halfWidth+.28,1,car.halfLength+.4);
       mesh.visible = true;
       mesh.geometry = geometry;
       mesh.position.set(car.x,0,car.z);
+      mesh.rotation.y=car.shift?-.16*Math.sign(car.shift.to-car.lane)*Math.sin(Math.PI*car.shift.elapsed/shiftTime):0;
       const sedan = car.kind === 'sedan';
       model.nose = sedan ? 2.08 : car.halfLength;
       beam.position.y = .023;
@@ -254,6 +268,24 @@ export function createVehicles(scene: T.Scene, {piece, material, cylinder}: Shap
       halo.scale.set(sedan?2.44:3.60,.77,1);
     });
     for(let i=traffic.length;i<pool.length;i++)pool[i].mesh.visible=false;
+    struck.forEach((car,i)=>{
+      const {mesh,shadow}=struckPool[i] ??= createStruckModel();
+      mesh.visible=shadow.visible=true;
+      mesh.geometry=sedans[car.style];
+      const alpha=T.MathUtils.smoothstep(struckLifetime-car.time,0,.4);
+      mesh.material.opacity=alpha;
+      shadow.position.set(car.x,.03,car.z);
+      shadow.rotation.set(-Math.PI/2,car.yaw,0,'YXZ');
+      shadow.scale.set(3,5.3,1);
+      shadow.material.opacity=.54*alpha/(1+car.lift);
+      const size=playerBodies.sedan.wreckSize;
+      mesh.rotation.set(car.pitch,car.yaw,car.roll,'YXZ');
+      mesh.position.set(0,-size[1],0).applyQuaternion(mesh.quaternion);
+      mesh.position.x+=car.x;
+      mesh.position.y+=car.lift+wreckGroundHeight(wreckAxes(car),size);
+      mesh.position.z+=car.z;
+    });
+    for(let i=struck.length;i<struckPool.length;i++)struckPool[i].mesh.visible=struckPool[i].shadow.visible=false;
   }
 
   function updateBeams(fogLights: number) {

@@ -4,6 +4,7 @@
     {"name": "controls", "root": "controls/"},
     {"name": "garage", "root": "garage/"},
     {"name": "trail", "root": "trail/"},
+    {"name": "fleet", "root": "fleet/"},
     {"name": "music", "root": "music/"}
   ]
 }

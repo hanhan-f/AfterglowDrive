@@ -1,8 +1,10 @@
 import {nextGoal} from '../economy/rewards.ts';
+import type {RunChallenges} from './RunChallenges.ts';
 
 export const closePassSeconds=1.2;
 
 export class DriveProgress {
+  challenges:RunChallenges|null=null;
   closePasses=0;
   goldenPasses=0;
   goldenLeft=0;

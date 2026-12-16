@@ -1,4 +1,4 @@
-type AssetPack = 'controls' | 'garage' | 'trail';
+type AssetPack = 'controls' | 'garage' | 'trail' | 'fleet';
 
 // 同一分包的并发请求共享下载，成功后复用，失败后允许下次操作重试。
 const downloads = new Map<AssetPack, Promise<void>>();

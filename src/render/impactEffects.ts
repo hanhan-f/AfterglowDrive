@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type {Impact} from '../simulation/vehicles';
+import type {Impact,StruckSedan} from '../simulation/vehicles';
 import {createCanvas, getTextureContext} from './canvas';
 
 export function createImpactEffects(scene: T.Scene, rocks: T.BufferGeometry, box: T.BoxGeometry, rand: () => number) {
@@ -62,31 +62,34 @@ export function createImpactEffects(scene: T.Scene, rocks: T.BufferGeometry, box
     });
   }
   const flames=scatter(flame),puffs=scatter(smoke),fragments=scatter(shards);
-  function updateBurst(hit: Impact | null) {
-    if (!hit || hit.time-hit.lastHit >= 2.5) {
+  function updateBurst(hit: Impact | StruckSedan | null) {
+    if (!hit) {
       burst.visible = false;
       return;
     }
-    burst.visible = true;
+    const struck='strength' in hit;
+    const t=struck ? hit.time*2 : hit.time-hit.lastHit;
+    burst.visible=t<(struck?1.4:2.5);
+    if(!burst.visible)return;
+    flame.visible=smoke.visible=!struck;
     burst.position.set(hit.hitX,.60,hit.hitZ);
-    const t=hit.time-hit.lastHit;
     glow.position.set(0,.5+t,1.2);
     glow.scale.setScalar(4.3+4*t);
-    glow.material.opacity=Math.max(0,1-t/.55);
+    glow.material.opacity=Math.max(0,1-t/.55)*(struck?hit.strength:1);
     function write(batch: T.InstancedMesh, i: number, x: number, y: number, z: number,
       w: number, h: number, d: number, rotation: number, color: T.Color){
       dummy.position.set(x,y,z);dummy.rotation.set(rotation*.6,rotation,rotation*.8);
       dummy.scale.set(w,h,d);dummy.updateMatrix();
       batch.setMatrixAt(i,dummy.matrix);batch.setColorAt(i,color);
     }
-    flames.forEach((p,i)=>{
+    if(!struck)flames.forEach((p,i)=>{
       const life=.28+p.q*.42, age=Math.min(1,t/life);
       const radius=(.44+p.r*.65)*(1+.8*age)*(1-age*age);
       const travel=(.14+age*1.75)*p.r;
       write(flame,i,p.dx*travel,.12+age*(1.2+p.q),p.dz*travel,radius,radius*1.12,radius,p.turn,
         tint.copy(fireHot).lerp(fireCool,Math.min(1,age*.78+p.q*.48)));
     });
-    puffs.forEach((p,i)=>{
+    if(!struck)puffs.forEach((p,i)=>{
       const age=Math.max(0,Math.min(1,(t-.09-p.q*.20)/(1.5+p.r*.65)));
       const size=(1+p.q*.7)*Math.pow(Math.sin(Math.PI*age),.7);
       const spread=.45+2.2*age;
@@ -97,11 +100,12 @@ export function createImpactEffects(scene: T.Scene, rocks: T.BufferGeometry, box
       const life=.65+p.q*.75, age=Math.min(1,t/life);
       const travel=(2.6+5*p.r)*t;
       const y=Math.max(-.55,(3+p.q*5)*t-7.5*t*t);
-      const size=(.038+p.r*.07)*(1-age*age);
+      const size=(.038+p.r*.07)*(1-age*age)*(struck ? .45+hit.strength : 1);
       write(shards,i,p.dx*travel,y,p.dz*travel,size,size*(i%4===0?2:5),size,p.turn+t*7,
         tint.setHex(emberColors[i%emberColors.length]));
     });
     for(const m of [flame,smoke,shards]){
+      if(!m.visible)continue;
       m.instanceMatrix.needsUpdate=true;
       if (m.instanceColor) m.instanceColor.needsUpdate=true;
     }

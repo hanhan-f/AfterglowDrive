@@ -166,8 +166,13 @@ test('随机双跳两次都能落地，原厂巡航、满油门、满级引擎�
       }
     }
     assert.equal(landings,2);assert.ok(notified);
+    assert.equal(r.landings,2);
     assert.equal(r.passes,2);assert.equal(r.progress.closePasses,0);
     assert.ok(r.traffic.some(c=>!c.twinRamp && c.z<0));
+    r.crashed=true;r.revive();
+    assert.equal(r.landings,2);
+    r.reset();
+    assert.equal(r.landings,0);
   }
 });
 

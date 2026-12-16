@@ -26,6 +26,7 @@ export class RelayChallenge {
     for (const car of run.traffic) {
       const gap=Math.abs(this.nextDistance-run.distance+car.z-car.speed*eta)-car.halfLength;
       clearance[car.lane]=Math.min(clearance[car.lane],gap);
+      if(car.shift)clearance[car.shift.to]=Math.min(clearance[car.shift.to],gap);
     }
     const available=[0,1,2].filter(lane=>lane!==previous && clearance[lane]>8);
     if (available.length) {

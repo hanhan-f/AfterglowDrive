@@ -88,7 +88,7 @@ function setup(root,useWebGL1,desktop,packs) {
       scale:Math.hypot(matrix.a,matrix.b),alpha:this.globalAlpha,centerX:this.canvas.width/2});
     return original.call(this,label,x,y,...rest);
   };
-  const audioLog=[];
+  const audioLog=[],events=[];
   const downloads=[],ready=new Set(),toasts=[];
   function checkFile(path) {
     const pack=packs.find(p=>path.startsWith(p.root));
@@ -99,6 +99,8 @@ function setup(root,useWebGL1,desktop,packs) {
     ...imageSrc,set(path){checkFile(path);imageSrc.set.call(this,path);},
   });
   const wx=window.wx={
+    reportEvent:(event,data)=>events.push({event,data:structuredClone(data)}),
+    removeStorageSync:k=>store.delete(k),
     getDeviceInfo:()=>({platform:desktop?'windows':'ios'}),
     createCanvas:()=>{const c=document.createElement('canvas');if(!screen){screen=c;document.body.append(c);}return c;},
     createImage:()=>{const img=new Image();images.push(img);return img;},getWindowInfo:()=>({
@@ -132,7 +134,7 @@ function setup(root,useWebGL1,desktop,packs) {
   }
   function event(name,info) {for(const cb of callbacks[name]||[])cb(info);}
   window.testGame={
-    errors, labels, event, images, held, audioLog, downloads, toasts,store,
+    errors, labels, event, images, held, audioLog, downloads, toasts,store,events,
     step(n=1,ms=20){for(let i=0;i<n;i++){time+=ms;const batch=Array.from(frames.values());frames.clear();batch.forEach(fn=>fn(time));}},
     click(label){
       const p=labels.get(label);if(!p)throw Error('缺少按钮 '+label);
@@ -171,8 +173,11 @@ async function smoke() {
   for(const pack of subpackages)await readFile(new URL('../'+pack.root+'game.js',import.meta.url));
   await evaluate('document.head.appendChild(Object.assign(document.createElement("base"),{href:'+JSON.stringify(root)+'}));('+setup.toString()+')('+JSON.stringify(root)+','+process.argv.includes('--webgl1')+','+desktop+','+JSON.stringify(subpackages)+')');
   const route=process.argv.includes('--route');
+  const modes=process.argv.includes('--goals-modes');
+  const career=process.argv.includes('--career');
+  const fleet=process.argv.includes('--fleet');
   let bundle=await readFile(new URL('../runtime/afterglow.js',import.meta.url),'utf8');
-  if(route) {
+  if(route || modes || career || fleet) {
     // 测试包只增加局面定位入口，正式产物不暴露游戏对象。
     const {build}=await import('esbuild');
     const source=await readFile(new URL('../src/main.ts',import.meta.url),'utf8');
@@ -181,6 +186,9 @@ async function smoke() {
     bundle=result.outputFiles[0].text;
   }
   const fresh=process.argv.includes('--first-drive');
+  const goals=process.argv.includes('--goals');
+  if(modes)await evaluate('testGame.store.get("afterglow.minigame.profile.v1").profile.best={endless:300,timed:90,relay:1}');
+  if(goals)await evaluate('testGame.store.get("afterglow.minigame.profile.v1").profile.best.endless=100');
   if(fresh)await evaluate('testGame.store.clear()');
   const glVersion = process.argv.includes('--webgl1') ? 'undefined' : 'window.WebGL2RenderingContext';
   await evaluate('new Function("window","document","self","WebGL2RenderingContext",'+JSON.stringify(bundle)+')(undefined,undefined,undefined,'+glVersion+')');
@@ -189,6 +197,216 @@ async function smoke() {
     await new Promise(r=>setTimeout(r,100));
   }
   assert.deepEqual(await evaluate('testGame.errors'),[]);
+  async function inspect(label) {
+    await evaluate('testGame.click('+JSON.stringify(label)+')');
+    for(let i=0;i<45;i++) {
+      await new Promise(resolve=>setTimeout(resolve,40));
+      if(await evaluate('testGame.step(4,110);testGame.labels.has('+JSON.stringify(label)+') && (testGame.labels.has("试驾 30 秒") || testGame.labels.has("改装与车漆"))'))return;
+    }
+    throw Error('模型未就绪 '+label);
+  }
+  if(fleet) {
+    const tap=async label=>{
+      await evaluate('testGame.click('+JSON.stringify(label)+')');
+      await evaluate('testGame.step()');
+    };
+    await evaluate(`const g=testGame.game;
+      wx.getWindowInfo=()=>({windowWidth:667,windowHeight:320,pixelRatio:1,safeArea:{left:40,right:627,top:0,bottom:300}});
+      testGame.event("WindowResize");testGame.step()`);
+    await tap('车库');await tap('车库');
+    await evaluate('Promise.all(testGame.images.map(img=>img.decode()))');
+    await preview('fleet-garage');
+    for(const [kind,label] of [['ambulance','救护车'],['nitro','极速跑车'],['truck','厢式货车'],['stunt','特技赛车']]){
+      await inspect(label);
+      assert.equal(await evaluate('g.lift.displayed'),kind);
+      await preview('fleet-'+kind);
+      await tap('试驾 30 秒');
+      assert.equal(await evaluate('g.run.playerModel'),kind);
+      if(kind==='ambulance'){
+        await evaluate('testGame.step(37,100)');
+        await tap('警笛');
+        await evaluate('testGame.step(6,100)');
+        assert.ok(await evaluate('g.run.skill.yielded>0 && testGame.audioLog.some(t=>t.endsWith("siren.wav"))'));
+      }
+      if(kind==='nitro'){
+        await tap('氮气');await evaluate('testGame.step(14,100)');
+        assert.ok(await evaluate('g.run.skill.active>0 && g.run.speed>45'));
+      }
+      if(kind==='stunt'){
+        await evaluate('testGame.step(73,100)');
+        assert.ok(await evaluate('g.run.jump || g.run.landings'));
+      }
+      if(kind==='truck'){
+        await evaluate(`testGame.event("TouchStart",{changedTouches:[{identifier:8,clientX:588,clientY:252}]});
+          for(let i=0;i<55 && !g.run.struckSedans.length;i++)testGame.step(1,100);
+          testGame.event("TouchEnd",{changedTouches:[{identifier:8,clientX:588,clientY:252}]})`);
+        assert.ok(await evaluate('g.run.struckSedans.length===1 && g.phase==="running" && !g.run.skill.shieldUsed'));
+        assert.ok(await evaluate('testGame.audioLog.some(t=>t.endsWith("body-hit.wav"))'));
+        await evaluate('testGame.step(1,100)');
+        await preview('truck-contact');
+        await evaluate('testGame.step(3,100)');
+        assert.ok(await evaluate('g.run.struckSedans[0].lift>1 && g.run.passes===0'));
+        await preview('truck-flight');
+        await evaluate('testGame.step(7,100)');
+        await preview('truck-bounce');
+      }
+      await preview('fleet-drive-'+kind);
+      await evaluate('testGame.event("Hide");testGame.event("Show");testGame.step()');
+      await tap('结束试驾');
+      assert.ok(await evaluate('g.profile.selected==="sedan" && g.profile.balance===40 && g.profile.career.total===0'));
+    }
+    assert.equal(await evaluate('testGame.downloads.filter(t=>t==="fleet").length'),1);
+    assert.equal(await evaluate('testGame.events.filter(e=>e.event==="vehicle_trial_end").length'),4);
+    await tap('返回主菜单');
+    await tap('限时挑战');await tap('开始驾驶');
+    // 同一局获得新车和车漆。仅在内存测试包定位到终点附近。
+    await evaluate('g.run.traffic=[];g.run.distance=5010;g.ticksLeft=2;testGame.step(1,100)');
+    await evaluate('testGame.step()');
+    assert.ok(await evaluate('testGame.labels.has("预览极光紫  ›") && g.receipt.unlockedCars.includes("ambulance")'));
+    await preview('fleet-reward');
+    await tap('新车解锁 · 救护车   查看 ›');
+    await evaluate('testGame.step(20,110)');
+    await tap('选用此车');await tap('改装与车漆');await tap('引擎');
+    await tap('升级至 Lv.1 · 3 币');await tap('装好出发');
+    assert.deepEqual(await evaluate('[g.driveMode,g.run.playerModel,g.run.tuning.topSpeed,g.profile.loadouts.ambulance.levels.engine]'),
+      ['timed','ambulance',50.6,1]);
+    await tap('警笛');
+    await evaluate('g.run.traffic=[];g.ticksLeft=2;testGame.step(1,100)');
+    await evaluate('testGame.step()');
+    await tap('主菜单');await tap('追时接力');await tap('车库');
+    await evaluate('testGame.store.get("afterglow.minigame.profile.v1").profile.balance=950;g.refreshProfile()');
+    await inspect('极速跑车');await tap('购买 · 600 里程币');
+    await tap('选用此车');await tap('开始驾驶');
+    assert.deepEqual(await evaluate('[g.run.playerModel,g.profile.balance,g.driveMode,g.run.skill.charge]'),['nitro',350,'relay',0]);
+    await evaluate('g.run.traffic=[];g.run.landings=20;g.ticksLeft=2;testGame.step(1,100)');
+    await evaluate('testGame.step()');
+    assert.ok(await evaluate('g.receipt.unlockedCars.includes("stunt")'));
+    await tap('主菜单');await tap('无尽公路');await tap('车库');
+    await inspect('厢式货车');await tap('购买 · 300 里程币');
+    await tap('选用此车');await tap('开始驾驶');
+    assert.deepEqual(await evaluate('[g.run.playerModel,g.profile.balance,g.driveMode]'),['truck',50,'endless']);
+    await evaluate('testGame.event("Hide");testGame.event("Show");testGame.step()');
+    await tap('主菜单');await preview('fleet-truck-menu');
+    await tap('车库');await inspect('特技赛车');await tap('选用此车');await tap('开始驾驶');
+    assert.equal(await evaluate('g.run.playerModel'),'stunt');
+    assert.deepEqual(await evaluate('testGame.events.filter(e=>e.event==="vehicle_unlock").map(e=>[e.data.vehicle,e.data.source])'),
+      [['ambulance','career'],['nitro','shop'],['stunt','career'],['truck','shop']]);
+    assert.deepEqual(await evaluate('testGame.events.filter(e=>e.event==="skill_used" && e.data.kind==="active").map(e=>e.data.vehicle)'),
+      ['ambulance','nitro','ambulance']);
+    assert.deepEqual(await evaluate('testGame.errors'),[]);
+    console.log('四款新车分包、展台、技能、试驾隔离、购车、解锁、升级和正式发车通过。');
+    return;
+  }
+  if(career) {
+    const click=async label=>{
+      await evaluate('testGame.click('+JSON.stringify(label)+')');
+      await evaluate('testGame.step()');
+    };
+    const has=label=>evaluate('testGame.labels.has('+JSON.stringify(label)+')');
+    await evaluate(`wx.getWindowInfo=()=>({windowWidth:667,windowHeight:320,pixelRatio:1,safeArea:{left:40,right:627,top:0,bottom:300}});
+      wx.getMenuButtonBoundingClientRect=()=>({left:540,right:626,top:12,bottom:48});
+      testGame.event("WindowResize");testGame.step();testGame.fixedRandom=.05`);
+    await click('限时挑战');
+    await click('开始驾驶');
+    await evaluate(`const g=testGame.game, run=g.run;
+      run.distance=499;run.traffic=[];run.roadEvents=null;testGame.step(2,100)`);
+    assert.ok(await has('结算解锁极光紫'));
+    await evaluate('g.ticksLeft=3;testGame.step(1,100)');
+    await evaluate('testGame.step()');
+    await preview('career-result');
+    const balance=await evaluate('g.profile.balance');
+    await click('预览极光紫  ›');
+    assert.ok(await has('本局结算'));
+    await click('预览极光紫  ›');
+    await preview('career-open');
+    assert.ok(await has('免费应用'));
+    await click('贴地飞行');
+    assert.ok(await has('尚未达成') && !await has('免费应用'));
+    await preview('career-locked');
+    await click('返回车库');
+    assert.equal(await evaluate('g.profile.loadouts.sedan.paint'),null);
+    await click('成长成就');
+    await evaluate('const save=wx.setStorageSync;wx.setStorageSync=()=>{throw Error("模拟保存失败")}');
+    await click('免费应用');
+    assert.ok(await has('模拟保存失败') && !await has('装好出发'));
+    await evaluate('wx.setStorageSync=save');
+    await click('免费应用');
+    await preview('career-applied');
+    assert.deepEqual(await evaluate('[g.profile.balance,g.profile.loadouts.sedan.paint,g.profile.loadouts.sedan.levels.paintwork]'),[balance,'aurora',0]);
+    await click('装好出发');
+    assert.deepEqual(await evaluate('[g.phase,g.drivingPaint,g.driveMode,g.run.playerModel]'),['running','aurora','timed','sedan']);
+    await evaluate('run.distance=510;g.ticksLeft=3;testGame.step(1,100)');
+    await evaluate('testGame.step()');
+    assert.ok(!await has('预览极光紫  ›'));
+    await click('去改装');
+    await click('升级至 Lv.1 · 3 币');
+    await preview('career-workshop');
+    await click('装好出发');
+    assert.deepEqual(await evaluate('[g.phase,g.drivingPaint,g.driveMode,g.profile.loadouts.sedan.levels.paintwork]'),['running','aurora','timed',1]);
+    assert.deepEqual(await evaluate('testGame.events.filter(e=>e.event.startsWith("achievement_")).map(e=>e.event)'),['achievement_unlock','achievement_apply']);
+    assert.deepEqual(await evaluate('testGame.errors'),[]);
+    console.log('成长成就、锁定预览、放弃应用、保存重试、免费换漆和限时改装发车通过。');
+    return;
+  }
+  if(modes) {
+    await evaluate(`testGame.fixedRandom=.05;
+      wx.getWindowInfo=()=>({windowWidth:667,windowHeight:320,pixelRatio:1,safeArea:{left:40,right:627,top:0,bottom:300}});
+      testGame.event("WindowResize",{windowWidth:667,windowHeight:320});testGame.step();
+      testGame.click("限时挑战");testGame.step();testGame.click("开始驾驶");testGame.step(3,100)`);
+    assert.equal(await evaluate('testGame.game.run.progress.challenges.best'),90);
+    await evaluate('testGame.step(43,100)');
+    assert.ok(await evaluate('testGame.labels.has("刷新个人纪录")'));
+    await preview('best-timed');
+    await evaluate(`const r=testGame.game.run;
+      r.speed=52;r.roadEvents=null;
+      for(let i=0;i<130;i++){r.traffic=[];testGame.step(1,100)}`);
+    assert.deepEqual(await evaluate('testGame.events.filter(e=>e.event==="challenge_complete").map(e=>e.data.kind)'),['speed','safe']);
+    assert.ok(await evaluate('testGame.labels.has("高速、无碰撞挑战完成")'));
+    await preview('best-challenges');
+    await evaluate('testGame.game.ticksLeft=3;testGame.step(1,100)');
+    assert.ok(await evaluate('testGame.step();testGame.labels.has("首破 +5 币")'));
+    await evaluate(`testGame.click('主菜单');testGame.step();testGame.click("追时接力");testGame.step();
+      testGame.click("开始驾驶");testGame.step(2,100);
+      Object.assign(testGame.game.run.relay,{passed:1,nextDistance:35,lane:1});testGame.step(7,100)`);
+    assert.equal(await evaluate('testGame.game.run.progress.challenges.best'),1);
+    await preview('best-relay');
+    await evaluate('testGame.step(10,100)');
+    assert.ok(await evaluate('testGame.game.run.relay.passed===2 && !testGame.labels.has("刷新个人纪录")'));
+    await preview('best-gate');
+    await evaluate('testGame.step(13,100)');
+    assert.ok(await evaluate('testGame.labels.has("刷新个人纪录")'));
+    await preview('best-gate-burst');
+    assert.deepEqual(await evaluate('testGame.events.filter(e=>e.event==="record_break").map(e=>e.data.mode)'),['timed','relay']);
+    assert.deepEqual(await evaluate('testGame.errors'),[]);
+    console.log('小屏限时与接力纪录区分、计时门优先通过。');
+    return;
+  }
+  if(goals) {
+    await evaluate('testGame.fixedRandom=.05;testGame.click("开始驾驶");testGame.step(32,100)');
+    await preview('best-sign');
+    await evaluate('testGame.step(18,100)');
+    assert.ok(await evaluate('testGame.labels.has("刷新个人纪录")'));
+    await preview('best-burst');
+    await evaluate('testGame.event("Hide");testGame.step(5,1000);testGame.event("Show");testGame.step()');
+    const [hide,show]=await evaluate('testGame.events.filter(x=>x.event==="app_hide"||x.event==="app_show").map(x=>x.data)');
+    assert.equal(hide.drive_ms,show.drive_ms);
+    assert.equal(hide.fg_ms,show.fg_ms);
+    await evaluate('testGame.click("继续驾驶");testGame.step(3,1000);testGame.step(60,100)');
+    assert.ok(await evaluate('testGame.labels.has("复活")'));
+    await evaluate('testGame.click("结束本局")');
+    assert.ok(await evaluate('testGame.step();testGame.labels.has("首破 +5 币")'));
+    await preview('best-summary');
+    const target=await evaluate('testGame.store.get("afterglow.minigame.profile.v1").profile.best.endless+1');
+    await evaluate('testGame.click("追 '+target+' m");testGame.step(3,100)');
+    assert.ok(await evaluate('[...testGame.labels.keys()].some(t=>t.startsWith("追纪录"))'));
+    await preview('best-chase');
+    assert.equal(await evaluate('testGame.events.filter(e=>e.event==="record_break").length'),1);
+    assert.equal(await evaluate('testGame.events.filter(e=>e.event==="game_start").at(-1).data.source'),'chase');
+    assert.equal(await evaluate('testGame.audioLog.filter(t=>t.endsWith("/record.wav")).length'),1);
+    assert.deepEqual(await evaluate('testGame.errors'),[]);
+    console.log('纪录牌、首次破纪录、切后台计时、追纪录重开通过。');
+    return;
+  }
   if(route) {
     await evaluate('testGame.fixedRandom=.05;testGame.click("开始驾驶");testGame.step(4,60)');
     const second=await evaluate('testGame.game.weather.road.next.id');
@@ -307,6 +525,7 @@ async function smoke() {
     await evaluate('testGame.step();testGame.click("去改装")');
     assert.ok(await evaluate('testGame.step();testGame.labels.has("车身涂装升级")'));
     await preview('intro-paint');
+    await evaluate('testGame.click("升级至 Lv.1 · 3 币")');
     await evaluate('testGame.click("返回车库");testGame.step();testGame.fixedRandom=.05;testGame.click("开始驾驶");testGame.step(2,100)');
     assert.ok(!await has('首驾 1/3') && await has('鸣笛'));
     await evaluate('testGame.step(44,100)');
@@ -339,6 +558,20 @@ async function smoke() {
     await evaluate('testGame.step(45,100);testGame.click("结束本局")');
     assert.ok(await evaluate('testGame.step();testGame.labels.has("惊险超车 1 次   ·   奖励 +5 币")'));
     await preview('close-pass-result');
+    const events=await evaluate('testGame.events');
+    const starts=events.filter(e=>e.event==='game_start').map(e=>e.data);
+    assert.deepEqual(starts.map(e=>e.source),['tutorial','garage','restart']);
+    assert.deepEqual(starts.map(e=>e.run_no),[1,2,3]);
+    assert.equal(new Set(starts.map(e=>e.run_id)).size,3);
+    assert.ok(events.every(e=>e.data.cohort==='new' && e.data.visit_id===starts[0].visit_id));
+    let cursor=-1;
+    for(const name of ['visit_start','resource_ready','game_start','first_input','first_landing',
+        'tutorial_complete','first_crash','revive_offer','revive_choice','drive_resume','game_over',
+        'vehicle_upgrade','game_start','app_hide','app_show','run_exit','game_start','close_pass']) {
+      cursor=events.findIndex((e,i)=>i>cursor && e.event===name);
+      assert.ok(cursor>=0,'缺少事件或顺序错误 '+name);
+    }
+    assert.equal(events.find(e=>e.event==='drive_resume').data.run_id,starts[0].run_id);
     assert.deepEqual(await evaluate('testGame.errors'),[]);
     console.log('WebGL 首驾教学、飞跃、快速复活、结算改装与再次开局通过。');
     return;
@@ -449,8 +682,9 @@ async function smoke() {
   }
   assert.ok(await evaluate('testGame.labels.has("已达最高等级") && !testGame.labels.has("目标等级")'));
   await preview('garage-engine');
-  await evaluate('testGame.click("返回车库");testGame.step();testGame.click("厢式货车");testGame.step(50,40)');
-  assert.equal(await evaluate('testGame.labels.has("公路车流车型") && testGame.labels.has("7.30 m")'),true);
+  await evaluate('testGame.click("返回车库");testGame.step()');
+  await inspect('厢式货车');
+  assert.equal(await evaluate('testGame.labels.has("被动 · 重型防护") && testGame.labels.has("7.37 m")'),true);
   await evaluate(`wx.getMenuButtonBoundingClientRect=()=>({left:743,right:830,top:12,bottom:44});
     testGame.event("WindowResize",{windowWidth:844,windowHeight:390});testGame.step()`);
   assert.equal(await evaluate('document.querySelector("canvas").width'),844);
@@ -609,9 +843,17 @@ try {
 } finally {
   if(socket?.readyState===1) await command('Browser.close').catch(()=>{});
   socket?.close();
-  child.kill();
+  if(child.exitCode===null && child.signalCode===null) {
+    const stopped=new Promise(resolve=>child.once('exit',resolve));
+    child.kill();
+    await Promise.race([stopped,new Promise(resolve=>setTimeout(resolve,3000).unref())]);
+  }
   const tempRoot=await realpath(tmpdir()), target=await realpath(dir);
   if(dirname(target)===tempRoot && basename(target).startsWith('afterglow-webgl-')) {
-    await rm(target,{recursive:true,force:true,maxRetries:6,retryDelay:150});
+    await rm(target,{recursive:true,force:true,maxRetries:8,retryDelay:200}).catch(error=>{
+      // Windows 上的浏览器辅助进程可能延迟释放配置锁，保留原始测试失败信息。
+      if(error.code!=='EBUSY')throw error;
+      console.warn('临时浏览器目录仍被占用',target);
+    });
   }
 }

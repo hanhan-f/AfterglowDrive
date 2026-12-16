@@ -64,6 +64,18 @@ function render(name,duration,compose,loop=false) {
   writeFileSync(new URL(name+'.wav',assets),out);
 }
 
+// 相位连续的往复警笛，单周期可无缝循环。
+render('sfx/siren',1,({layer})=>{
+  layer(0,1,.38,t=>{
+    const phase=tau*730*t-215*sin(tau*t);
+    return sin(phase)+.19*sin(phase*2);
+  });
+},true);
+render('sfx/boost',.68,({air,glide})=>{
+  air(0,.66,350,5800,.74);
+  glide(0,.45,115,740,.49,2.8);
+});
+
 // 两秒整周期的排气脉冲，保留低音，也给手机扬声器留下中频谐波。
 render('motor',2,({layer})=>{
   layer(0,2,1,t=>{
@@ -194,6 +206,12 @@ render('sfx/close-pass',.56,({air,layer,click,glide})=>{
   });
   glide(.07,.36,967,894,.21,5);
   air(.067,.16,3100,360,.85,u=>exp(-6*u));
+});
+render('sfx/record',.73,({key,glide,air})=>{
+  glide(0,.18,170,66,.66);
+  air(0,.21,720,5900,.39);
+  for(const [i,hz] of [523.25,659.25,784,1046.5].entries())key(.066*i,hz,.45,.34);
+  key(.204,1568,.16,.48);
 });
 render('sfx/miss',.2,({key,glide})=>{
   key(0,330,.38,.135);glide(.062,.13,276,187,.36);

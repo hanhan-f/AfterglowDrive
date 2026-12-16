@@ -1,5 +1,8 @@
 import {build} from 'esbuild';
-import {lstatSync, readdirSync, readFileSync} from 'node:fs';
+import {copyFileSync,lstatSync, readdirSync, readFileSync} from 'node:fs';
+
+for(const kind of ['ambulance','truck','nitro','stunt'])
+  copyFileSync('src/art/vehicles/'+kind+'.glb','fleet/'+kind+'.bin');
 
 await build({
   entryPoints: ['src/main.ts'],

@@ -1,0 +1,53 @@
+{
+  "dimensions_LWH": [
+    5.95,
+    2.52,
+    2.771
+  ],
+  "triangles": 6924,
+  "wheels": {
+    "nodes": [
+      "AM_Wheel_Front_L",
+      "AM_Wheel_Front_R",
+      "AM_Wheel_Rear_L",
+      "AM_Wheel_Rear_R"
+    ],
+    "radius": 0.46
+  },
+  "paint": "AM_BodyPaint",
+  "headlights": [
+    "AM_Socket_Headlamp_L",
+    "AM_Socket_Headlamp_R"
+  ],
+  "sockets": [
+    "AM_Socket_Headlamp_L",
+    "AM_Socket_Headlamp_R",
+    "AM_Socket_Beacon_L",
+    "AM_Socket_Beacon_R"
+  ],
+  "lenses": {
+    "frontLens": "AM_Headlamp",
+    "rearLens": "AM_TailLamp",
+    "frontFogLens": "AM_FrontFog",
+    "rearFogLens": "AM_RearFog"
+  },
+  "materials": [
+    "AM_Beacon_L",
+    "AM_Beacon_R",
+    "AM_BodyPaint",
+    "AM_Carbon",
+    "AM_Dark",
+    "AM_FrontFog",
+    "AM_Glass",
+    "AM_Gold",
+    "AM_Headlamp",
+    "AM_Orange",
+    "AM_RearFog",
+    "AM_Sea",
+    "AM_Signal",
+    "AM_Silver",
+    "AM_Steel",
+    "AM_TailLamp",
+    "AM_WheelFinish"
+  ]
+}

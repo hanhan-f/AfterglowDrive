@@ -9,6 +9,8 @@ import {drawDriveFeedback} from './DriveFeedback';
 import {racingCanvas} from './RacingCanvas';
 import {carPrices,parts,upgradePrices,maxLevel,partNames,paints,paintByLevel,type Part} from '../economy/catalog';
 import {ownsCar} from '../storage/playerProfile';
+import {achievements} from '../economy/achievements';
+import {vehicleCatalog} from '../assets/vehicles/catalog';
 import {drawDrivingSettings} from './DrivingSettings';
 import {loadAssetPack} from './subpackages';
 import {closePassReward,stuntCoins} from '../economy/rewards';
@@ -131,6 +133,7 @@ export class Overlay {
     if(pressed && this.state?.phase!=='running' && this.state?.phase!=='countdown')return;
     const code=e.code || (/^[wasd]$/i.test(e.key)?'Key'+e.key.toUpperCase():e.key);
     if(pressed)this.game.audio.activate();
+    if(code==='Space' || code===' '){if(pressed)this.game.useSkill();return;}
     this.game.input.key(code,pressed);
   }
   private mouseDown=(e:WechatMinigame.OnMouseDownListenerResult)=>{
@@ -332,10 +335,53 @@ export class Overlay {
       c.globalAlpha=1;
       this.control('gas','油门',w-76,h-98,76,98);
       this.control('pause','暂停',w-50,this.toolsY,50,50);
-      this.button('鸣笛',w-120,this.toolsY+4,64,()=>this.game.audio.horn(),false,44,'silent');
+      this.skillButton(hud,s.trial,w,h);
       if (s.startSignal!==null) {
         readout(c,String(s.startSignal || '起步'),w/2,h*.28+27,36,s.startSignal?amber:mint,'center');
-      } else if(!s.trial)drawDriveFeedback(c,hud,w,h,this.desktop);
+      } else if(!s.trial)drawDriveFeedback(c,hud,w,h,this.desktop,!s.profile.career.earned.includes('first500'));
+    }
+  }
+  private skillButton(hud:Telemetry,trial:boolean,w:number,h:number){
+    const {vehicle,skill}=hud, y=this.toolsY+4;
+    const siren=vehicle==='ambulance',nitro=vehicle==='nitro';
+    if(nitro && skill.active) {
+      const c=this.ctx;
+      c.save();
+      for(const side of [-1,1]){
+        c.save();c.translate(side===1?0:w,h*.47);c.scale(side,1);
+        for(let i=0;i<12;i++){
+          const t=(i*.317+skill.elapsed*1.6)%1;
+          const x=(1-t)*w*.19,b=(i%2?1:-1)*h*(.14+.034*(i%5));
+          c.strokeStyle='rgba(111,234,255,'+(.5*t)+')';c.lineWidth=1+t*2;
+          c.beginPath();c.moveTo(x,b*(1+t*.3));c.lineTo(x-62,b*(1.22+t*.3));c.stroke();
+        }
+        c.restore();
+      }
+      c.restore();
+    }
+    if(siren || nitro) {
+      const ready=!skill.active && !skill.cooldown && (siren || skill.charge===100);
+      const text=skill.active?(siren?'让行 ':'加速 ')+Math.ceil(skill.active)+'s':
+        skill.cooldown?'冷却 '+Math.ceil(skill.cooldown)+'s':ready?(siren?'警笛':'氮气'):'氮气 '+skill.charge+'%';
+      const x=w-154;
+      this.button(text,x,y,98,()=>this.game.useSkill(),ready,44,'silent');
+      const bar=skill.active?skill.active/(siren?5:4):siren?1-skill.cooldown/20:skill.charge/100;
+      this.rect(x,y+40,98*bar,4,skill.active?'#78ddff':mint);
+      if(this.desktop && ready)readout(this.ctx,'空格',x+49,y+56,12,paper,'center');
+    } else {
+      this.button('鸣笛',w-120,y,64,()=>this.game.useSkill(),false,44,'silent');
+      if(vehicle==='truck')readout(this.ctx,skill.flash?'防护触发 · 减速':skill.shieldUsed?'侧擦防护已用':'侧擦防护 ×1',
+        w-64,y+61,14,skill.shieldUsed?amber:mint,'center');
+    }
+    if(trial && !hud.stuntVisible){
+      const tip=siren?(skill.active?'警笛开启 · 空位足够时前车让行':skill.cooldown?'警笛冷却中 · 自由驾驶':'按警笛，让前方车辆让行'):
+        nitro?(skill.active?'氮气加速中':skill.charge===100?'按氮气，体验 4 秒加速':'惊险超车或飞跃可充能'):
+        vehicle==='truck'?(skill.shieldUsed?'侧擦防护已用 · 注意避让':
+          skill.elapsed<9?(skill.uses?'撞开轿车会减速，不计超车':'沿中道加速，体验撞开轿车'):
+          skill.elapsed<16?'与左车并排时轻碰，体验一次防护':'车头能撞开轿车，遇到大车要避让'):
+        vehicle==='stunt'?'对准中道跳板，偏侧上板可横滚':'越野车落地更容易回正';
+      racingCanvas(this.ctx).band(w/2-132,29,264,32,8,glass);
+      readout(this.ctx,tip,w/2,45,14,paper,'center');
     }
   }
   private summary(s:GameState,hud:Telemetry) {
@@ -344,10 +390,10 @@ export class Overlay {
     const {receipt:r,previousBest:best}=s;
     const score=relay?relay.passed:distance,unit=relay?' 道':' m';
     const record=score>best?(best?'刷新纪录  +'+(score-best)+unit:'首个纪录'):
-      score===best && best>0?'追平纪录':'距破纪录还差 '+(best-score+1)+unit;
+      score===best && best>0?'追平纪录，再冲 1'+unit:'距破纪录还差 '+(best-score+1)+unit;
     const rows:string[]=[];
     if(relay)rows.push('过门 '+relay.passed+' 道   ·   最高连击 '+relay.bestStreak+(r?'   ·   含过门奖励 '+r.gateBonus+' 币':''));
-    if(stunts.airtimeMs)rows.push('滞空 '+airTime(stunts.airtimeMs)+' 秒   ·   横滚 '+stunts.rolls+' 圈   ·   特技 +'+stuntCoins(stunts)+' 币');
+    if(stunts.airtimeMs)rows.push('滞空 '+airTime(stunts.airtimeMs)+' 秒   ·   横滚 '+stunts.rolls+' 圈   ·   特技 +'+stuntCoins(stunts,hud.vehicle)+' 币');
     if(p.closePasses) {
       const bonus=r?.passBonus ?? closePassReward(p.closePasses,p.goldenPasses);
       const golden=p.goldenPasses?'（含双倍 '+p.goldenPasses+' 次）':'';
@@ -366,6 +412,7 @@ export class Overlay {
     this.label(distance+' m     ·     超车 '+hud.passes+' 次',x+16,y+68,22,paper,true);
     const {target,coins}=p.goal;
     this.label(target+' m 目标还差 '+(target-distance)+' m  ·  奖励 '+coins+' 币',x+16,y+96,15,amber,true);
+    if(r?.recordBonus)this.label('首破 +'+r.recordBonus+' 币',x+309,y+68,15,amber,true);
     if(r?.milestoneBonus)this.label('里程碑 +'+r.milestoneBonus+' 币',x+310,y+96,14,mint,true);
     rows.forEach((row,i)=>this.label(row,x+16,y+119+22*i,15,mint,true));
     const buttonsY=y+h-59;
@@ -381,18 +428,41 @@ export class Overlay {
     const next=recommendation(s);
     const gap=carPrices.trail-s.profile.balance;
     const trail=gap>0 && !ownsCar(s.profile,'trail')?'　　薄荷越野还差 '+gap+' 币':'';
-    this.label(next.text+trail,x+16,buttonsY-20,15,amber);
-    this.button('再来一局',x+16,buttonsY,154,()=>void g.start(true),true);
-    this.button(next.part?'去改装':'去车库',x+178,buttonsY,132,()=>void g.openGarage(!!next.part));
-    this.button('主菜单',x+318,buttonsY,118,()=>g.returnToMenu());
+    const reward=achievements.find(a=>r?.unlocked?.includes(a.id));
+    const cars=r?.unlockedCars??[];
+    if(cars.length) {
+      const names=cars.map(k=>vehicleCatalog[k].name).join('、');
+      const label='新车解锁 · '+names+'   查看 ›';
+      this.button(label,x+16,buttonsY-34,reward?271:w-32,()=>void g.openGarage(false,null,cars[0]),false,29);
+      if(reward)this.button('预览'+paints[reward.paint].name+'  ›',x+293,buttonsY-34,143,
+        ()=>void g.openGarage(false,reward),false,29);
+    } else if(reward && r?.unlocked) {
+      const paint=paints[reward.paint],extra=r.unlocked.length-1;
+      const bx=x+16,by=buttonsY-34;
+      band(bx,by,w-32,29,7,'#30455c','#61718a');
+      band(bx,by,28,29,7,paint.color);
+      this.label('新成就  '+reward.name+(extra?'  等 '+(extra+1)+' 项':''),bx+36,by+15,15,paper,true);
+      this.label('预览'+paint.name+'  ›',bx+345,by+15,16,amber,true,true);
+      this.hits.push({label:'预览'+paint.name,x:bx,y:by,w:w-32,h:31,click:()=>void g.openGarage(false,reward)});
+    } else this.label(next.text+trail,x+16,buttonsY-20,15,amber);
+    if(s.best>0) {
+      this.button('追 '+(s.best+1)+unit,x+16,buttonsY,126,()=>void g.start(true,false,true),true);
+      this.button('再来一局',x+148,buttonsY,101,()=>void g.start(true));
+    } else this.button('再来一局',x+16,buttonsY,233,()=>void g.start(true),true);
+    this.button(next.part?'去改装':'去车库',x+255,buttonsY,90,()=>void g.openGarage(!!next.part));
+    this.button('主菜单',x+351,buttonsY,85,()=>g.returnToMenu());
   }
   private layout() {
-    return garageLayout(this.width,this.height,Math.max(38,this.walletCenterY+21),!!this.state?.workshop);
+    return garageLayout(this.width,this.height,Math.max(38,this.walletCenterY+21),!!(this.state?.workshop || this.state?.achievement));
   }
   garageFrame() {
     const b=this.layout().stage;
-    return {x:(this.left+b.x*this.scale)/this.windowW,y:(this.top+b.y*this.scale)/this.windowH,
-      w:b.w*this.scale/this.windowW,h:b.h*this.scale/this.windowH};
+    const model=this.state && !this.state.workshop && !this.state.achievement && this.state.displayedModel;
+    // 特技车的高尾翼需要给技能说明留出上方空间。
+    const inset=model==='stunt' ? .045 : 0;
+    const shift=!model || model==='sedan' ? 0 : model==='stunt' ? 21 : 15;
+    return {x:(this.left+(b.x+b.w*inset)*this.scale)/this.windowW,y:(this.top+(b.y+b.h*inset+shift)*this.scale)/this.windowH,
+      w:b.w*(1-2*inset)*this.scale/this.windowW,h:b.h*(1-2*inset)*this.scale/this.windowH};
   }
   private garage(s:GameState) {
     this.garagePanel.draw(this.game,s,this.width,this.height,this.layout(),this.walletRight,this.walletCenterY,

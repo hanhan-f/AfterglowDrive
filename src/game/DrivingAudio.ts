@@ -6,6 +6,7 @@ const files = {
   menu:'music/coast-at-dusk.mp3', garage:'music/garage-after-hours.mp3',
   motor:'runtime/assets/motor.wav', road:'runtime/assets/asphalt.wav', traffic:'runtime/assets/passing-tires.wav',
   skid:'runtime/assets/skid.wav',
+  siren:'runtime/assets/sfx/siren.wav',
 };
 type Clip = keyof typeof files;
 export type UiCue='tap'|'select'|'back'|'switch'|'silent';
@@ -14,7 +15,7 @@ const samples={
   lift:'sfx/lift', upgrade:'sfx/upgrade', throttle:'sfx/throttle',
   count:'sfx/count', go:'sfx/go', launch:'sfx/launch', roll:'sfx/roll', land:'sfx/land',
   trick:'sfx/trick', combo:'sfx/combo', miss:'sfx/miss', finish:'sfx/finish',
-  closePass:'sfx/close-pass',
+  closePass:'sfx/close-pass',record:'sfx/record',boost:'sfx/boost',
   horn:'horn-tap', impact:'body-hit', brake:'brake-chirp', gate:'relay-chime',
 };
 type Shot=keyof typeof samples;
@@ -151,6 +152,17 @@ export class DrivingAudio {
   purchase(success:boolean) { this.shot(success?'upgrade':'miss',.32); }
   count(urgent=false) { this.shot('count',urgent ? .19 : .29,urgent?1.22:1,350); }
   horn() { if (this.phase === 'running') this.shot('horn',.34,1,160); }
+  skill(kind:'ambulance'|'nitro') {
+    if(kind==='nitro')this.shot('boost',.52);
+    else this.siren(true);
+  }
+  private siren(on:boolean) {
+    if(on && this.active.has('motor') && !this.active.has('siren')) {
+      const voice=this.voice('siren');
+      voice.loop=true;voice.volume=.22;voice.play();
+      this.active.add('siren');
+    } else if(!on && this.active.delete('siren'))this.voices.get('siren')?.stop();
+  }
   gate(bonus:number) {
     if(!bonus) { this.shot('miss',.22);return; }
     this.shot(bonus===6?'combo':'gate',.32);
@@ -162,6 +174,10 @@ export class DrivingAudio {
   }
   roll() { this.shot('roll',.33); }
   milestone() {this.shot('upgrade',.26,1.15);}
+  record() {
+    this.shot('record',.41);
+    this.duckUntil=Date.now()+460;
+  }
   closePass() {
     this.shot('closePass',.52,1,160);
     this.duckUntil=Date.now()+340;
@@ -197,6 +213,7 @@ export class DrivingAudio {
   }
   update(run:HighwayRun, pedal:number, rain:number) {
     if (!this.active.has('motor')) return;
+    this.siren(run.playerModel==='ambulance' && !!run.skill.active);
     const now=Date.now();
     const elapsed=now-this.lastMix;
     if (this.lastMix && elapsed>=0 && elapsed<40) return;
@@ -214,7 +231,8 @@ export class DrivingAudio {
     this.mixSkid(run.speed,pedal<0,airborne,elapsed,duck);
     const motor=this.voice('motor');
     motor.volume=(.12+Math.max(0,pedal)*.085+run.speed*.00065)*duck*(airborne ? .68 : 1)*(1-.42*shift);
-    motor.playbackRate=Math.max(.55,this.rpm*(1-.17*slow)*(run.playerModel==='trail' ? .89 : 1));
+    const pitch=run.playerModel==='trail'?.89:run.playerModel==='truck'?.69:run.playerModel==='ambulance'?.78:1;
+    motor.playbackRate=Math.max(.55,this.rpm*(1-.17*slow)*pitch);
     const road=this.voice('road');
     road.volume=Math.min(.21,run.speed*.0043)*(1+rain*.42)*(airborne ? .08 : 1)*duck;
     road.playbackRate=.77+Math.min(1,run.speed/60)*.57;

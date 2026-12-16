@@ -185,7 +185,7 @@ export function drawPauseMenu(c:CanvasRenderingContext2D,g:DrivingGame,s:GameSta
   icon(c,timed?'timed':'record',19,y,21,gold);
   text(timed?'剩余 '+hud.secondsLeft+' 秒':'个人纪录  '+s.best+' m',38,y,15);
   if(relay)text('过门 '+relay.passed+' 道   ·   最高连击 '+relay.bestStreak,142,y,14,'#77f5ce',false,178);
-  if(showStunts)text('滞空 '+airTime(stunts.airtimeMs)+' 秒   ·   横滚 '+stunts.rolls+' 圈   ·   特技 +'+stuntCoins(stunts)+' 币',
+  if(showStunts)text('滞空 '+airTime(stunts.airtimeMs)+' 秒   ·   横滚 '+stunts.rolls+' 圈   ·   特技 +'+stuntCoins(stunts,s.equipped)+' 币',
     10,168,14,'#77f5ce');
 
   function tool(name:SymbolName,label:string,x:number,y:number,width:number,click:()=>void) {

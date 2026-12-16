@@ -1,8 +1,9 @@
-import { carrierDeck, deckHeight, deckSlope, playerBodies, trafficBodies, type PlayableKind, type TrafficCar, type VehicleKind, type Impact } from './vehicles.ts';
-import { wreckAxes, wreckContact, wreckObstacles } from './collision.ts';
+import { carrierDeck, deckHeight, deckSlope, playerBodies, trafficBodies, struckLifetime, type PlayableKind, type TrafficCar, type VehicleKind, type Impact, type StruckSedan } from './vehicles.ts';
+import { advanceWreck, strikeSedan, wreckAxes, wreckContact, wreckObstacles } from './collision.ts';
 import {factoryLoadout, handling} from '../economy/catalog.ts';
 import {RelayChallenge} from './RelayChallenge.ts';
 import {DriveProgress} from './DriveProgress.ts';
+import {VehicleSkills} from './VehicleSkills.ts';
 import {FirstDrive} from './FirstDrive.ts';
 import {RoadEvents,goldenSeconds} from './RoadEvents.ts';
 import {stuntCoins, type StuntStats} from '../economy/rewards.ts';
@@ -47,6 +48,7 @@ export class HighwayRun {
   vx = 0;
   passes = 0;
   progress=new DriveProgress();
+  skill=new VehicleSkills();
   guide:FirstDrive|null=null;
   roadEvents:RoadEvents|null=null;
   get rampAhead() {
@@ -56,8 +58,10 @@ export class HighwayRun {
   relay:RelayChallenge|null=null;
   crashed = false;
   impact: Impact | null = null;
+  struckSedans:StruckSedan[]=[];
   jump: RampJump | null = null;
   stunts: StuntStats = {airtimeMs:0, rolls:0};
+  landings = 0;
   lastStunt: (StuntStats & {coins:number; remaining:number}) | null = null;
   landingRoll = 0;
   get bulletTime() {
@@ -81,9 +85,11 @@ export class HighwayRun {
     this.restoreCar(22);
     this.passes = 0;
     this.progress=new DriveProgress();
+    this.skill=new VehicleSkills();
     this.guide=firstDrive && !relay ? new FirstDrive() : null;
     this.roadEvents=relay?null:new RoadEvents(seed,firstDrive);
     this.stunts = {airtimeMs:0, rolls:0};
+    this.landings = 0;
     this.nextId = 0;
     this.traffic = [];
     this.vehicleBag = [];
@@ -101,7 +107,18 @@ export class HighwayRun {
     this.addRow(32);
     this.relay=relay ? new RelayChallenge(this) : null;
   }
+  prepareTrial(kind:PlayableKind) {
+    this.playerModel=kind;
+    this.roadEvents=null;
+    this.skill.trial=true;
+    if(kind==='nitro')this.skill.charge=100;
+    this.traffic=[];
+  }
   private extendRoad() {
+    if(this.skill.trial) {
+      this.nextId=this.skill.trialWave(this.playerModel,this.traffic,this.nextId,this.speed);
+      return;
+    }
     let lead=this.traffic[0];
     for(const car of this.traffic)if(car.z<lead.z)lead=car;
     const farthest=Math.min(0,lead?.z ?? 0);
@@ -117,8 +134,9 @@ export class HighwayRun {
     if(event==='twinRamp') {
       // 若上一排已有随机跳板，也给它留足落地空间。
       let first=-194;
-      for(const car of this.traffic)if(car.kind==='carrier')first=Math.min(first,car.z-rampSpacing);
-      for(const z of [first,first-rampSpacing]) {
+      const spacing=this.playerModel==='nitro'?155:rampSpacing;
+      for(const car of this.traffic)if(car.kind==='carrier')first=Math.min(first,car.z-spacing);
+      for(const z of [first,first-spacing]) {
         this.traffic.push({id:this.nextId++,kind:'carrier',...trafficBodies.carrier,lane:1,x:0,z,
           speed:this.cruiseSpeed,desiredSpeed:this.cruiseSpeed,style:0,passed:false,twinRamp:z===first?'first':'second'});
       }
@@ -131,6 +149,7 @@ export class HighwayRun {
     this.x = this.vx = 0;
     this.crashed = false;
     this.impact = null;
+    this.struckSedans.length=0;
     this.jump = null;
     this.lastStunt = null;
     this.landingRoll = 0;
@@ -145,7 +164,7 @@ export class HighwayRun {
     }
     this.restoreCar(this.cruiseSpeed);
     // 原里程对应 z=0，负 z 为前方。仅腾出中央车道的起步空间，不把移走的车计入超车。
-    this.traffic = this.traffic.filter(car => car.lane !== 1 || car.z < -32 || car.z > 18);
+    this.traffic = this.traffic.filter(car => (car.lane !== 1 && car.shift?.to!==1) || car.z < -32 || car.z > 18);
   }
   addRow(z: number, first = false) {
     const lanes = [0, 1, 2];
@@ -166,20 +185,27 @@ export class HighwayRun {
     }
   }
   moveTraffic(dt: number, frameSpeed: number) {
+    for(let i=this.struckSedans.length-1;i>=0;i--) {
+      const car=this.struckSedans[i];
+      advanceWreck(car,dt,frameSpeed);
+      if(car.time>=struckLifetime || car.z>24 || car.z< -120)this.struckSedans.splice(i,1);
+    }
     // Rows can enter from either end. Visit leaders before their followers.
     this.leaders.fill(null);
     this.traffic.sort((a,b)=>a.z-b.z);
     for (const car of this.traffic) {
-      const leader = this.leaders[car.lane];
       car.speed = car.crashBraking ? Math.max(0,car.speed-8*dt) : car.desiredSpeed;
-      if (leader) {
+      for(let i=0;i<(car.shift?2:1);i++) {
+        const lane=i===0?car.lane:car.shift!.to;
+        const leader=this.leaders[lane];
+        this.leaders[lane]=car;
+        if(!leader)continue;
         // 前车的 z 已推进到本步末尾，先扣除它本步的相对位移，按步初间距计算跟车速度。
         const gap = car.z - leader.z - (frameSpeed - leader.speed) * dt;
         const spacing = car.halfLength + leader.halfLength + 5.15;
         car.speed = Math.min(car.speed, leader.speed + .65 * Math.max(0, gap - spacing));
       }
       car.z += (frameSpeed - car.speed) * dt;
-      this.leaders[car.lane] = car;
     }
   }
   private stepSuspension(dt: number, acceleration: number) {
@@ -233,7 +259,8 @@ export class HighwayRun {
       jump.roll+=(bank-jump.roll)*(1-Math.exp(-10*dt));
       if (z<=carrierDeck.frontZ) {
         const up=Math.max(4,Math.min(11,(this.speed-jump.carrier.speed)*deckSlope));
-        leaveDeck(jump,up,direction*(5+Math.min(1,Math.abs(offset)/wheelReach)*.8));
+        const stunt=this.playerModel==='stunt';
+        leaveDeck(jump,stunt?up*1.14:up,direction*(stunt?6.15:5)+direction*Math.min(1,Math.abs(offset)/wheelReach)*.8);
       }
       return;
     }
@@ -243,13 +270,15 @@ export class HighwayRun {
     flight.elapsed+=dt;
     let spin=0;
     if (flight.spin) {
-      spin=flight.spin-2.4*Math.max(-1,Math.min(1,steer));
+      spin=flight.spin-(this.playerModel==='stunt'?3.4:2.4)*Math.max(-1,Math.min(1,steer));
       // 保留起跳时的手感，后半程按剩余滞空时间补转或减速；修正力有限，触地仍按实际姿态判定。
       const progress=flight.elapsed/flight.duration;
-      const assist=Math.max(0,Math.min(1,(progress-.32)/.25));
+      const stable=this.playerModel==='trail';
+      const assist=Math.max(0,Math.min(1,(progress-(stable?.307:.32))/.25));
       const remaining=Math.max(dt,flight.duration-flight.elapsed+dt);
       const toUpright=Math.sign(flight.spin)*2*Math.PI-jump.roll;
-      spin+=assist*Math.max(-5.7,Math.min(5.7,toUpright/remaining-spin));
+      const limit=stable?5.8:this.playerModel==='stunt'?7:5.7;
+      spin+=assist*Math.max(-limit,Math.min(limit,toUpright/remaining-spin));
       jump.roll+=spin*dt;
     } else jump.roll*=Math.exp(-8*dt);
     const flightPitch=Math.max(-.20,Math.atan2(jump.up,Math.max(12,this.speed)));
@@ -258,7 +287,7 @@ export class HighwayRun {
     const bottom=jump.height+height-height*Math.abs(Math.cos(jump.roll))-width*Math.abs(Math.sin(jump.roll));
     if (jump.up<0 && bottom<=0) {
       const angle=Math.atan2(Math.sin(jump.roll),Math.cos(jump.roll));
-      if (Math.abs(angle)>35*Math.PI/180) {
+      if (Math.abs(angle)>(this.playerModel==='trail'?45:35)*Math.PI/180) {
         this.crashed=true;
         this.impact={
           time:0,x:this.x,z:0,lift:0,vx:this.vx,forward:this.speed,up:-jump.up*.22,
@@ -271,13 +300,16 @@ export class HighwayRun {
     }
   }
   private recordLanding(jump:RampJump) {
+    this.landings++;
     const flight=jump.flight!;
     // 滞空按物理时间计算，扣除落地帧多推进的时间。安全落地的姿态已在回正容差内。
     const airtimeMs=Math.floor(Math.min(flight.elapsed,flight.duration)*1000);
     const rolls=Math.round(Math.abs(jump.roll)/(2*Math.PI));
+    if(this.playerModel==='nitro')this.skill.fill(15+rolls*40);
+    if(this.playerModel==='trail' || this.playerModel==='stunt')this.skill.uses++;
     const previous=this.stunts;
     this.stunts={airtimeMs:previous.airtimeMs+airtimeMs,rolls:previous.rolls+rolls};
-    this.lastStunt={airtimeMs,rolls,coins:stuntCoins(this.stunts)-stuntCoins(previous),remaining:1.6};
+    this.lastStunt={airtimeMs,rolls,coins:stuntCoins(this.stunts,this.playerModel)-stuntCoins(previous,this.playerModel),remaining:1.6};
   }
   private hitsCarrierSide(car:TrafficCar, previousX:number, dt:number) {
     const body=playerBodies[this.playerModel];
@@ -307,15 +339,16 @@ export class HighwayRun {
       return near>far || bottom-slope*(slope>=0?far:near)>roof;
     });
   }
-  step(dt: number, steer: number, pedal=0) {
+  step(dt: number, steer: number, pedal=0,realTime=dt) {
     if (this.crashed) return;
     if(this.guide?.aligning) {
       steer=0;
       pedal=Math.max(0,pedal);
     }
     const cruise = 22 + 19 * (1 - Math.exp(-this.distance / 1900));
-    const target = pedal < 0 ? 0 : pedal > 0 ? this.tuning.topSpeed : cruise;
-    const rate = pedal < 0 ? this.tuning.braking : pedal > 0 ? this.tuning.acceleration : 2.5;
+    const boost=this.playerModel==='nitro' && this.skill.active>0;
+    const target = pedal < 0 ? 0 : boost?this.tuning.topSpeed+15:pedal > 0 ? this.tuning.topSpeed : cruise;
+    const rate = pedal < 0 ? this.tuning.braking : boost?21:this.speed>this.tuning.topSpeed?9:pedal > 0 ? this.tuning.acceleration : 2.5;
     const speedChange = Math.sign(target-this.speed)*Math.min(Math.abs(target-this.speed), rate*dt);
     // 松油回落到巡航速度也会减速；踩住刹车停稳时，即使速度变化为零也保持亮灯。
     this.braking = pedal < 0 || speedChange < 0;
@@ -325,24 +358,67 @@ export class HighwayRun {
     this.progress.advance(dt,this.distance);
     this.vx += (Math.max(-1, Math.min(1, steer)) * Math.min(8.6,this.speed*.65) - this.vx) * (1 - Math.exp(-this.tuning.steering * dt));
     const previousX=this.x;
-    this.x = Math.max(-4.45, Math.min(4.45, this.x + this.vx * dt));
+    const edgeLimit=Math.min(4.45,5.44-playerBodies[this.playerModel].halfWidth);
+    this.x = Math.max(-edgeLimit, Math.min(edgeLimit, this.x + this.vx * dt));
+    if(this.playerModel==='ambulance')this.skill.moveAside(this.traffic,this.x,this.speed,dt);
+    this.skill.advance(realTime,this.playerModel);
     this.moveTraffic(dt, this.speed);
     this.landingRoll*=Math.exp(-14*dt);
     if (this.lastStunt && (this.lastStunt.remaining-=dt)<=0) this.lastStunt=null;
     const beforeJump=this.jump;
     this.stepJump(dt,previousX,steer);
     if (this.crashed) return;
-    for (const car of this.traffic) {
+    for (let i=0;i<this.traffic.length;i++) {
+      const car=this.traffic[i];
       const body = playerBodies[this.playerModel];
       const contactLength = body.halfLength + car.halfLength;
       const contactWidth = body.halfWidth + car.halfWidth;
+      if(car.id===this.skill.protectedCar) {
+        if(Math.abs(car.z)>=contactLength || Math.abs(car.x-this.x)>contactWidth+.12)this.skill.protectedCar=null;
+        else {
+          if(Math.abs(car.x-this.x)<contactWidth){
+            this.x=car.x+Math.sign(this.x-car.x)*contactWidth;
+            this.vx=0;
+          }
+          continue;
+        }
+      }
       if (Math.abs(car.z) < contactLength && Math.abs(car.x - this.x) < contactWidth
         && (car.kind!=='carrier' || this.hitsCarrierSide(car,previousX,dt))
         && !this.jumpClears(car,body.halfLength)) {
-        this.crashed = true;
         const offset = this.x - car.x;
         const side = Math.sign(offset) || Math.sign(this.vx) || (car.id % 2 ? -1 : 1);
         const impactSpeed = Math.abs(this.speed - car.speed);
+        // 只有车头从后方追上轿车才转移冲量。移出正常车流，不再跟车、计分或重复碰撞。
+        if(this.playerModel==='truck' && car.kind==='sedan' && !beforeJump && !this.jump &&
+          car.z<=-body.halfLength && this.speed>car.speed) {
+          const struck=strikeSedan(car,this.traffic,this.x,this.speed);
+          this.struckSedans.push(struck);
+          this.traffic.splice(i,1);
+          i--;
+          this.speed-=impactSpeed*.44;
+          this.pitchVelocity-=.25+struck.strength*.8;
+          this.skill.uses++;
+          this.progress.challenges?.resetSafety();
+          continue;
+        }
+        // 横向擦入才消耗独立的一次防护。
+        if(this.playerModel==='truck' && !this.skill.shieldUsed && car.kind!=='carrier' &&
+          !beforeJump && !this.jump && Math.abs(previousX-car.x)>=contactWidth-1e-6 &&
+          Math.abs(car.z)<contactLength-.25 && Math.hypot(impactSpeed,this.vx)<=18) {
+          this.skill.shieldUsed=true;
+          this.skill.protectedCar=car.id;
+          this.skill.flash=1.6;
+          this.skill.uses++;
+          car.grazed=true;
+          car.closePass=false;
+          this.x=car.x+side*contactWidth;
+          this.vx=0;
+          this.speed*=.55;
+          this.progress.challenges?.resetSafety();
+          continue;
+        }
+        this.crashed = true;
         const edge = Math.min(1, Math.abs(offset) / contactWidth);
         const kick = side * (2.6 + edge * 3.8);
         this.impact = {
@@ -363,7 +439,7 @@ export class HighwayRun {
     for(const car of this.traffic) {
       if(car.passed)continue;
       const length=body.halfLength+car.halfLength;
-      if(this.jump || beforeJump || car.z<=-length)car.closePass=false;
+      if(this.jump || beforeJump || car.yielded || car.grazed || car.z<=-length)car.closePass=false;
       else if(car.z<length && this.speed>car.speed) {
         const gap=Math.abs(car.x-this.x)-(body.halfWidth+car.halfWidth);
         if(gap>=0 && gap<=closePassGap+1e-8)car.closePass=true;
@@ -371,7 +447,10 @@ export class HighwayRun {
       if (car.z >= length) {
         car.passed = true;
         this.passes++;
-        if(car.closePass)this.progress.recordClosePass();
+        if(car.closePass){
+          this.progress.recordClosePass();
+          if(this.playerModel==='nitro')this.skill.fill(25);
+        }
       }
     }
     // 过完本步所有车流碰撞检查再计分，避免落地同时撞车也能得到奖励。
@@ -385,11 +464,11 @@ export class HighwayRun {
     }
     // 长时间刹停后让远去的双跳一起离场，避免车流被远处的拖车一直阻塞。
     this.traffic = this.traffic.filter(car => {
-      const limit=car.twinRamp ? 320+(car.twinRamp==='second'?rampSpacing:0) : 200;
+      const limit=car.twinRamp ? 320+(car.twinRamp==='second'?(this.playerModel==='nitro'?155:rampSpacing):0) : 200;
       return car.z<70 && car.z> -limit;
     });
     this.extendRoad();
-    if (!this.traffic.some(car=>car.z>16)) this.addRow(42+this.random()*12);
+    if (!this.skill.trial && !this.traffic.some(car=>car.z>16)) this.addRow(42+this.random()*12);
   }
   resolveWreckContacts(){
     const s=this.impact;
@@ -399,7 +478,7 @@ export class HighwayRun {
     for(let pass=0;pass<4;pass++){
       let corrected=false;
       for(const car of this.traffic){
-        if(Math.abs(s.x-car.x)>3.7 || Math.abs(s.z-car.z)>car.halfLength+2.6)continue;
+        if(Math.abs(s.x-car.x)>5.4 || Math.abs(s.z-car.z)>car.halfLength+4.3)continue;
         for(const part of wreckObstacles[car.kind]){
           const contact=wreckContact(s,axes,car,part,playerBodies[this.playerModel].wreckSize);
           if(!contact)continue;
@@ -443,37 +522,8 @@ export class HighwayRun {
     const s = this.impact;
     if (!s) return;
     this.stepSuspension(dt, 0);
-    s.time += dt;
-    // 碰撞后以路面为参照，车流和残车都沿负 z 方向前进。
     this.moveTraffic(dt, 0);
-    s.x += s.vx * dt;
-    s.z -= s.forward * dt;
-    if (Math.abs(s.x) > 5.05) {
-      const wall = Math.sign(s.x);
-      s.x = wall * 5.05;
-      if (wall * s.vx > 0) s.vx *= -.30;
-    }
-    if (!s.grounded || s.lift>.001) {
-      s.grounded=false;
-      s.up -= 16 * dt;
-      s.lift += s.up * dt;
-      if (s.lift <= 0 && s.up < 0) {
-        s.lift = 0;
-        s.up *= -.29;
-        s.spin *= .62;
-        if (s.up < 1) { s.up = 0; s.grounded = true; }
-      }
-    }
-    s.roll += s.spin * dt;
-    s.yaw += s.twist * dt;
-    s.pitch = .21 * Math.sin(3.8 * s.time) * Math.exp(-1.6 * s.time);
-    if (s.grounded) {
-      const rest = Math.round(s.roll / (Math.PI / 2)) * Math.PI / 2;
-      s.roll += (rest - s.roll) * (1 - Math.exp(-8 * dt));
-    }
-    const friction = Math.exp(-(s.grounded ? 3.8 : .72) * dt);
-    s.vx *= friction; s.forward *= friction;
-    s.twist *= friction; s.spin *= Math.exp(-(s.grounded ? 6 : .33) * dt);
+    advanceWreck(s,dt,0);
     this.resolveWreckContacts();
   }
 }

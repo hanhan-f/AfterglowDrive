@@ -1,4 +1,4 @@
-import {deckHeight, type Impact, type TrafficCar} from './vehicles.ts';
+import {deckHeight, type Impact, type TrafficCar, type StruckSedan, type WreckMotion} from './vehicles.ts';
 
 // 各车型由若干碰撞盒近似，每项依次为局部 z 中心、半长、底部高度和顶部高度（米）。
 export const wreckObstacles = {
@@ -10,7 +10,7 @@ export const wreckObstacles = {
 };
 const worldAxes=[[1,0,0],[0,1,0],[0,0,1]];
 const dot3=(a: number[],b: number[])=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-export function wreckAxes(s: Impact){
+export function wreckAxes(s: WreckMotion){
   // Same YXZ rotation order as the rendered chassis.
   const cy=Math.cos(s.yaw),sy=Math.sin(s.yaw),cp=Math.cos(s.pitch),sp=Math.sin(s.pitch);
   const cr=Math.cos(s.roll),sr=Math.sin(s.roll);
@@ -19,6 +19,60 @@ export function wreckAxes(s: Impact){
 }
 export function wreckGroundHeight(axes: number[][], wreckSize: readonly number[]){
   return wreckSize.reduce((height,r,i)=>height+r*Math.abs(axes[i][1]),0);
+}
+
+// 被货车顶开的轿车脱离车流，保留自身速度。正中碰撞优先向空车道偏转。
+export function strikeSedan(car:TrafficCar,traffic:TrafficCar[],x:number,speed:number):StruckSedan {
+  const closing=speed-car.speed;
+  const strength=Math.min(1,Math.max(0,(closing-3)/20));
+  const offset=car.x-x;
+  let side=Math.sign(offset) || Math.sign(car.x) || (car.id%2?1:-1);
+  if(car.lane===1 && Math.abs(offset)<.5 && traffic.some(other=>
+    other.lane===1+side && Math.abs(other.z-car.z)<9))side=-side;
+  const up=9*Math.sqrt(strength);
+  return {
+    style:car.style,strength,time:0,x:car.x,z:car.z,lift:0,up,grounded:up===0,
+    hitX:x+offset*.56,hitZ:car.z+car.halfLength,
+    forward:speed+closing*.13,vx:side*(5+strength*3),
+    yaw:0,roll:0,pitch:0,spin:-side*strength*6.4,twist:side*(1.1+Math.abs(offset)*.8),
+  };
+}
+
+// 翻滚、回弹和触地阻尼共用同一套积分。玩家翻车时路面冻结，行驶中则扣除镜头前进量。
+export function advanceWreck(s:Impact|StruckSedan,dt:number,frameSpeed:number) {
+  const sedan='strength' in s;
+  s.time+=dt;
+  s.x+=s.vx*dt;
+  s.z+=(frameSpeed-s.forward)*dt;
+  if(sedan)s.hitZ+=(frameSpeed-s.forward)*dt;
+  if(Math.abs(s.x)>5.05) {
+    const wall=Math.sign(s.x);
+    s.x=wall*5.05;
+    if(wall*s.vx>0)s.vx*=sedan ? -.08 : -.30;
+  }
+  if(!s.grounded || s.lift>.001) {
+    s.grounded=false;
+    s.up-=16*dt;
+    s.lift+=s.up*dt;
+    if(s.lift<=0 && s.up<0) {
+      s.lift=0;
+      s.up*=-.29;
+      s.spin*=.62;
+      if(s.up<1){s.up=0;s.grounded=true;}
+    }
+  }
+  s.roll+=s.spin*dt;
+  s.yaw+=s.twist*dt;
+  s.pitch=(sedan ? -.56*s.strength : .21)*Math.sin(3.8*s.time)*Math.exp(-1.6*s.time);
+  if(s.grounded) {
+    const rest=Math.round(s.roll/(Math.PI/2))*Math.PI/2;
+    s.roll+=(rest-s.roll)*(1-Math.exp(-8*dt));
+  }
+  const friction=Math.exp(-(s.grounded?3.8:.72)*dt);
+  s.vx*=sedan ? Math.exp(-(s.grounded?1.3:.32)*dt) : friction;
+  s.forward*=sedan ? Math.exp(-(s.grounded && s.time>.5 ? 1.65 : .34)*dt) : friction;
+  s.twist*=friction;
+  s.spin*=Math.exp(-(s.grounded?6:.33)*dt);
 }
 export function wreckContact(s: Impact,axes: number[][],car: TrafficCar,part: number[], wreckSize: readonly number[]){
   const [z,halfLength,base,top]=part, height=(top-base)/2;

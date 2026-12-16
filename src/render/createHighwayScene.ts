@@ -8,6 +8,7 @@ import {createVehicles} from './vehicles';
 import {createShapes} from './shapes';
 import {createGarageStage} from './garageStage';
 import {createRelayGate} from './relayGate';
+import {createRecordSign} from './recordSign';
 import type {HighwayRun} from '../simulation/HighwayRun';
 import type {CoastalWeather} from '../simulation/CoastalWeather';
 import {playerBodies, trafficBodies, type GarageKind, type PlayableKind} from '../simulation/vehicles';
@@ -56,13 +57,14 @@ export function createHighwayScene(canvas: HTMLCanvasElement, overlay: import(".
   const shapes = createShapes();
   const coast = createCoast(scene, shapes, rand);
   const scenery=createRoadScenery(scene,shapes.box);
-  const vehicles = createVehicles(scene, shapes, player);
   const menuShadow=createMenuShadow();
+  const vehicles = createVehicles(scene, shapes, player,menuShadow);
   scene.add(menuShadow);
   const {hero} = vehicles;
   let stage: ReturnType<typeof createGarageStage> | undefined;
   const updateBurst = createImpactEffects(scene, coast.rocks, shapes.box, rand);
   const updateGate = createRelayGate(scene);
+  const updateRecord=createRecordSign(scene);
   const atmosphere = createAtmosphere({scene, camera, ambient, sun, roadMaterial: coast.roadMaterial, vehicles, rand});
   let width=0,height=0;
   let eventSize:WechatMinigame.OnWindowResizeListenerResult|undefined;
@@ -103,6 +105,9 @@ export function createHighwayScene(canvas: HTMLCanvasElement, overlay: import(".
     const visiblePlayer = vehicles.displayModel(garageModel ?? run.playerModel);
     visiblePlayer?.setReviveOpacity(reviveOpacity);
     visiblePlayer?.setPaint(paintColor);
+    const usingSkill=!garageModel && !menu && !run.crashed && !showResult && run.skill.active>0;
+    const boost=usingSkill && run.playerModel==='nitro';
+    visiblePlayer?.showSkill(usingSkill,run.skill.elapsed);
     if (garageModel) {
       stage ??= createGarageStage(renderer, vehicles.beamMap);
       if (hero.parent !== stage.vehicleMount) {
@@ -138,32 +143,40 @@ export function createHighwayScene(canvas: HTMLCanvasElement, overlay: import(".
       hero.position.set(run.x,size[1]+(run.jump?.height ?? 0),0);
       hero.rotation.set(run.jump?.pitch ?? 0,-run.vx*.021,run.jump?.roll ?? run.landingRoll);
     }
-    updateBurst(hit);
+    const struck=run.struckSedans[run.struckSedans.length-1];
+    updateBurst(hit ?? struck ?? null);
     updateGate(hit || showResult || menu ? null : run.relay,run.distance);
-    vehicles.updateTraffic(run.traffic,!menu && !hit && !showResult && run.progress.goldenLeft>0);
+    updateRecord(run,!!hit || showResult || menu);
+    vehicles.updateTraffic(run.traffic,!menu && !hit && !showResult && run.progress.goldenLeft>0,run.struckSedans);
     const portrait=camera.aspect<.85;
     // 横屏菜单用更低、更近的后侧机位，把车辆留在模式卡和出发按钮之间。
     const menuHero=menu && camera.aspect>=1;
     menuShadow.visible=menuHero;
     if(menuHero) menuShadow.scale.set(size[0]*3.1,size[2]*2.8,1);
-    const menuDistance=6.1+Math.max(0,1.85-camera.aspect)*3.5;
+    const tall=run.playerModel==='truck'?1:run.playerModel==='ambulance'?.78:0;
+    const menuDistance=6.1+Math.max(0,1.85-camera.aspect)*3.5+tall*3.8;
     const targetX=hit?hit.x*.72:run.x*.32;
     camera.position.x=menuHero?-3.35:T.MathUtils.damp(camera.position.x,targetX,5,dt);
     const followZ=hit?hit.z*.72:0;
     const jumpFollow=(run.jump?.height ?? 0)*.60;
-    const targetFov=56-5*run.bulletTime;
+    const targetFov=56-5*run.bulletTime+(boost?10:0);
     if (targetFov!==camera.fov) {
       camera.fov=T.MathUtils.damp(camera.fov,targetFov,12,dt);
       if(Math.abs(camera.fov-targetFov)<.01)camera.fov=targetFov;
       camera.updateProjectionMatrix();
     }
-    camera.position.y=(menuHero?2.05:portrait?6.6:4.7)+(hit?.lift||0)*.25+jumpFollow;
-    camera.position.z=(menuHero?menuDistance:portrait?12.7:9.6)+followZ;
+    camera.position.y=(menuHero?2.05+tall*1.72:(portrait?6.6:4.7)+tall*3.15)+(hit?.lift||0)*.25+jumpFollow;
+    camera.position.z=(menuHero?menuDistance:(portrait?12.7:9.6)+tall*4.5)+followZ;
     camera.lookAt(hit?hit.x*.76:menuHero?-.8:run.x*.25,(menuHero?-.68:portrait?.60:1.05)+jumpFollow,-11+followZ);
+    if(!hit && struck && struck.time<.32 && !menu && !showResult) {
+      const kick=struck.strength*(1-struck.time/.32)**2;
+      camera.rotateX(.035*kick*Math.cos(struck.time*48));
+      camera.rotateZ(.018*kick*Math.sign(struck.vx)*Math.sin(struck.time*36));
+    }
     if (showResult) {
       // 结算窗比驾驶视野窄，按停稳后车身的世界坐标取景；残车可能已滑离 z=0 很远。
       const {x, y, z} = hero.position;
-      const range = Math.max(1, 1.25 / camera.aspect);
+      const range = Math.max(1, 1.25 / camera.aspect)*(1+tall*.57);
       camera.position.set(x - 2.7 * range, y + 1.8 * range, z + 5.8 * range);
       camera.lookAt(x, y + .25, z - .6);
     }
