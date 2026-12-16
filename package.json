@@ -4,6 +4,13 @@
   "private": true,
   "scripts": {
     "build": "npm run typecheck && node scripts/build.mjs",
+    "release:check": "npm run build && npm test",
+    "release:patch": "npm version patch --no-git-tag-version && npm run release:check",
+    "release:minor": "npm version minor --no-git-tag-version && npm run release:check",
+    "release:major": "npm version major --no-git-tag-version && npm run release:check",
+    "release:review": "node scripts/release.mjs review",
+    "release:publish": "node scripts/release.mjs publish",
+    "release:status": "node scripts/release.mjs status",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
