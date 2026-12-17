@@ -21,7 +21,7 @@ test('重新送审保留原标签，正式上线锁定指定的送审提交，�
   git('config','commit.gpgsign','false');
   git('config','tag.gpgsign','false');
   const version='0.3.0';
-  write('CHANGELOG.md','| --- | --- | --- | --- | --- | --- |\n');
+  write('CHANGELOG.md','| --- | --- | --- | --- | --- | --- |\n\n示例：正式标签 `v0.3.0` 指向送审代码。\n');
   write('package.json',JSON.stringify({version}));
   write('package-lock.json',JSON.stringify({version,packages:{'':{version}}}));
   const first=save('initial');

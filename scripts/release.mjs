@@ -42,7 +42,10 @@ function record(action,arg) {
 
   const content=readFileSync(ledger,'utf8');
   const header=/^\| --- \| --- \| --- \| --- \| --- \| --- \|\r?\n/m;
-  if(!header.test(content) || content.includes('`'+tag+'`'))throw Error('请检查发版记录表头或重复记录。');
+  // 操作示例也会提到正式标签，只检查记录表中的 Git 标签列。
+  const rows=content.split(header)[1]?.split(/\r?\n\r?\n/)[0];
+  if(rows===undefined || rows.split(/\r?\n/).some(row=>row.split('|')[5]?.trim()==='`'+tag+'`'))
+    throw Error('请检查发版记录表头或重复记录。');
   const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date());
   const short=git('rev-parse','--short',commit);
   const row=['',date,version,event,title,'`'+tag+'`','`'+short+'`',''].join(' | ').trim();
